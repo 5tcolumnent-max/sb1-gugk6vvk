@@ -1,33 +1,45 @@
-# Architecture Documentation
+# Sovereign v3.0 Architecture Documentation
 
 ## Folder Structure
+- **src/**: Contains the source code
+  - **controllers/**: Manages incoming requests and orchestrates responses
+  - **models/**: Defines data structures and handles data manipulation
+  - **views/**: Manages user interfaces and presentation logic
+  - **middleware/**: Contains middleware functions for request processing
 
-```
-project_root/
-├── module1/
-│   ├── file1.py
-│   └── file2.py
-├── module2/
-│   ├── file1.py
-│   └── file2.py
-└── README.md
-```
+## Layers
+1. **Presentation Layer**: Handles user interfaces and interactions.
+2. **Business Logic Layer**: Contains the core application logic and rules.
+3. **Data Access Layer**: Manages data storage and retrieval mechanisms.
 
-- `module1/`: Contains core functionality related to feature A.
-  - `file1.py`: Implements the main logic for feature A.
-  - `file2.py`: Contains utilities for feature A.
-
-- `module2/`: Handles related functionality for feature B.
-  - `file1.py`: Implements feature B's core logic.
-  - `file2.py`: Contains supporting utilities for feature B.
-
-## File Organization
-- Each module contains files that are specific to the feature they support, allowing for easy navigation and understanding.
-- Related files are grouped into directories to maintain a clear structure.
+## Data Flow
+- Client requests data or actions.
+- Requests pass through middleware for validation and processing.
+- Controllers process the requests and interact with models.
+- Models perform database operations and return results.
+- Results are passed back through controllers to the client.
 
 ## Module Responsibilities
-- **Module 1**: 
-  - Responsibility: Managing and implementing feature A, handling all related logic and utilities.
+- **Controllers**: Interact with clients, manage request/response cycles.
+- **Models**: Encapsulate business logic and database interactions.
+- **Views**: Render user interfaces based on the data provided by models.
 
-- **Module 2**:
-  - Responsibility: Managing feature B, including all core functionality and supporting functions.
+## Authentication
+- Utilizes JWT (JSON Web Tokens) for secure authentication.
+- All API requests require a valid token for access.
+
+## Dependencies
+- **express**: Web framework for Node.js.
+- **mongoose**: ODM for MongoDB.
+- **jsonwebtoken**: For implementing authentication.
+- **jest**: For unit testing.
+
+## Testing Strategy
+- Unit tests are written for all modules using Jest.
+- Integration tests ensure that different components work together correctly.
+- Continuous Integration (CI) pipeline to automate testing on code pushes.
+
+## Architectural Principles
+- **Separation of Concerns**: Each module has distinct responsibilities.
+- **Scalability**: Architecture is designed to accommodate growth in data and users.
+- **Maintainability**: Code is organized and documented for easy updates and fixes.
