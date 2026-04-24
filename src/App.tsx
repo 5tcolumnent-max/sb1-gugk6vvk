@@ -1,6 +1,6 @@
 import { Shield, RefreshCw } from 'lucide-react';
 import { useAuth } from './lib/authContext';
-import { AuthPage } from './components/AuthPage';
+import { ./components/AuthPage'?} from './components/AuthPage';
 import SovereignShell from './components/SovereignShell';
 
 function App() {

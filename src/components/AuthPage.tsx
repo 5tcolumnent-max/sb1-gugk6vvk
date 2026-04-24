@@ -12,9 +12,10 @@ import {
   isPrivilegedUser,
   storePrivilegedSession,
   retrievePrivilegedSession,
-  clearPrivilegedSession,
-  getStoredCredential,
-} from '../lib/BiometricAuth';
+  clearPrivilegedSession,   getStoredCredential   } from '../lib/BiometricAuth';
+     
+  type AuthView = 'login' | 'signup';   
+  export function AuthPage()  const { signIn, signUp, ... } // (the rest of your code)
 
 type AuthView = 'login' | 'signup' | 'forgotPassword' | 'resetPassword';
 
