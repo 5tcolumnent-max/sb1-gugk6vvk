@@ -23,9 +23,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setLoading(false);
+    // Every app launch must start signed out. Discard any session saved
+    // by an earlier build (in browser storage) before reading the
+    // current session, so a restored session can never skip the login
+    // screen. Skipped only for a password-recovery link, which needs
+    // its one-time session to reach the reset form.
+    const voidRestoredSession = async () => {
+      if (window.location.hash.includes('type=recovery')) return;
+      try {
+        for (const store of [window.localStorage, window.sessionStorage]) {
+          const keys: string[] = [];
+          for (let i = 0; i < store.length; i++) {
+            const key = store.key(i);
+            if (key && key.includes('auth-token')) keys.push(key);
+          }
+          keys.forEach((key) => store.removeItem(key));
+        }
+        await supabase.auth.signOut();
+      } catch {
+        // No usable session to discard; continue to the login screen.
+      }
+    };
+
+    voidRestoredSession().then(() => {
+      supabase.auth.getSession().then(({ data: { session } }) => {
+        setSession(session);
+        setLoading(false);
+      });
     });
 
     const {
@@ -40,6 +64,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setIsPasswordRecovery(false);
         }
       }
+      setLoading(false);
     });
 
     return () => subscription.unsubscribe();
