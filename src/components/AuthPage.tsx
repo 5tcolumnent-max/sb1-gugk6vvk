@@ -15,6 +15,7 @@ import {
   clearPrivilegedSession,
   getStoredCredential,
 } from '../lib/BiometricAuth';
+import GoogleSignInButton from './GoogleSignInButton';
 
 type AuthView = 'login' | 'signup' | 'forgotPassword' | 'resetPassword';
 
@@ -435,8 +436,8 @@ export function AuthPage() {
                     <CheckCircle className="h-5 w-5 text-green-600 flex-shrink-0 mt-0.5" />
                     <p className="text-green-700 text-sm">{success}</p>
                   </div>
-                )}
-
+      )}
+                {isLogin && <GoogleSignInButton />}
                 <form onSubmit={handleLoginSignup} className="space-y-4">
                   <div>
                     <label htmlFor="email" className="block text-sm font-semibold text-gray-700 mb-2">
