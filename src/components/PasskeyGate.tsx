@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { isWebAuthnSupported, registerPasskey, verifyPasskey } from '../lib/passkey';
+import { isPasskeySupported, registerPasskey, authenticateWithPasskey } from '../lib/passkey';
 import { Fingerprint, ShieldCheck, Loader2, KeyRound, AlertTriangle, CheckCircle2 } from 'lucide-react';
 
 type GateState = 'checking' | 'ready' | 'verifying' | 'error';
@@ -11,12 +11,12 @@ export default function PasskeyGate({ children }: { children: React.ReactNode })
   const [isSettingUp, setIsSettingUp] = useState(false);
 
   useEffect(() => {
-    if (!isWebAuthnSupported()) {
+    if (!isPasskeySupported()) {
       setGateState('error');
       setErrorMessage('This device or browser does not support passkeys. Use Google or email sign-in instead.');
       return;
     }
-    const stored = localStorage.getItem('passkey-credential-id');
+    const stored = localStorage.getItem('rex.passkey.credentialId.v1');
     setHasPasskey(Boolean(stored));
     setGateState('ready');
   }, []);
@@ -24,8 +24,8 @@ export default function PasskeyGate({ children }: { children: React.ReactNode })
   const handleVerify = async () => {
     setGateState('verifying');
     setErrorMessage('');
-    const result = await verifyPasskey();
-    if (result.success) {
+    const result = await authenticateWithPasskey();
+    if (result.ok) {
       setGateState('ready');
     } else {
       setGateState('error');
@@ -38,7 +38,7 @@ export default function PasskeyGate({ children }: { children: React.ReactNode })
     setErrorMessage('');
     const result = await registerPasskey();
     setIsSettingUp(false);
-    if (result.success) {
+    if (result.ok) {
       setHasPasskey(true);
       setGateState('ready');
     } else {
