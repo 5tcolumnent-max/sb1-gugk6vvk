@@ -30,6 +30,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // its one-time session to reach the reset form.
     const voidRestoredSession = async () => {
       if (window.location.hash.includes('type=recovery')) return;
+            if (window.location.hash.includes('access_token=') || window.location.search.includes('code=')) return;
       try {
         for (const store of [window.localStorage, window.sessionStorage]) {
           const keys: string[] = [];
