@@ -1,7 +1,7 @@
 import { Shield, RefreshCw } from 'lucide-react';
 import { useAuth } from './lib/authContext';
 import { AuthPage } from './components/AuthPage';
-import { PasskeyGate } from './components/PasskeyGate';
+import PasskeyGate from './components/PasskeyGate';
 import SovereignShell from './components/SovereignShell';
 
 function App() {
