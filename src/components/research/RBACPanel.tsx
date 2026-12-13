@@ -1,5 +1,5 @@
-import { User, Lock, CheckCircle, Clock, ShieldCheck, Key, Eye, CreditCard as Edit3, Radio, Download } from 'lucide-react';
-import type { Session } from '@supabase/supabase-js';
+import { User, Lock, CheckCircle, Clock, ShieldCheck, Key, Eye, CreditCard as Edit3, Radio, Download, Fingerprint } from 'lucide-react';
+import type { Session } from '@supabase/supabase-js'; import { useEffect, useState } from 'react'; import { getPasskeyStatus, registerPasskey, removePasskey } from '../../lib/passkey';
 
 export interface RBACPermission {
   key: string;
@@ -223,7 +223,7 @@ export default function RBACPanel({ session }: Props) {
   const totalCount = PI_PERMISSIONS.length;
   const grantPct = Math.round((grantedCount / totalCount) * 100);
 
-  const sessionEvents = buildSessionActivity(session);
+  const sessionEvents = buildSessionActivity(session);   const [passkeyStatus, setPasskeyStatus] = useState({ supported: false, enrolled: false });   const [passkeyError, setPasskeyError] = useState('');   const [passkeyBusy, setPasskeyBusy] = useState(false);    useEffect(() => {     setPasskeyStatus(getPasskeyStatus());   }, []);    const handleSetupPasskey = async () => {     setPasskeyBusy(true);     setPasskeyError('');     const result = await registerPasskey();     setPasskeyStatus(getPasskeyStatus());     if (!result.ok) {       setPasskeyError(result.error || 'Fingerprint setup failed.');     }     setPasskeyBusy(false);   };    const handleRemovePasskey = () => {     removePasskey();     setPasskeyStatus(getPasskeyStatus());     setPasskeyError('');   };
 
   return (
     <div className="space-y-6">
@@ -342,7 +342,7 @@ export default function RBACPanel({ session }: Props) {
 
       <div className="bg-slate-800/20 border border-slate-700/40 rounded-xl p-5">
         <div className="flex items-center gap-2 mb-4">
-          <Clock className="w-4 h-4 text-slate-400" />
+                <div className="bg-slate-800/20 border border-slate-700/40 rounded-xl p-5">         <div className="flex items-center gap-2 mb-4">           <Fingerprint className="w-4 h-4 text-slate-400" />           <h3 className="text-sm font-semibold text-slate-200">Fingerprint sign-in</h3>         </div>         <p className="text-xs text-slate-500 leading-relaxed">           {passkeyStatus.enrolled ? 'A fingerprint is enrolled on this device.' : 'No fingerprint is enrolled on this device yet.'}         </p>         {!passkeyStatus.supported && (           <p className="text-xs text-slate-500 mt-1">Passkeys are not supported in this browser.</p>         )}         {passkeyError && <p className="mt-2 text-sm text-red-400">{passkeyError}</p>}         {passkeyStatus.enrolled ? (           <button             type="button"             onClick={handleRemovePasskey}             className="mt-3 rounded-lg border border-slate-700 px-4 py-2 text-sm font-medium text-slate-300 hover:bg-slate-800"           >             Remove           </button>         ) : (           <button             type="button"             onClick={handleSetupPasskey}             disabled={passkeyBusy}             className="mt-3 rounded-lg bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"           >             {passkeyBusy ? 'Setting up...' : 'Set up fingerprint'}           </button>         )}       </div>           <Clock className="w-4 h-4 text-slate-400" />
           <h3 className="text-sm font-semibold text-slate-200">Session Activity Log — AC-2</h3>
         </div>
         <div className="space-y-0">
