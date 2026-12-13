@@ -4,7 +4,7 @@ import { Fingerprint, ShieldCheck, Loader2, KeyRound, AlertTriangle, CheckCircle
 
 type GateState = 'checking' | 'ready' | 'verifying' | 'error';
 
-export default function PasskeyGate({ children }: { children: React.ReactNode }) {
+export default function PasskeyGate({ children, mode, onVerified, onSkip }: { children?: React.ReactNode; mode?: 'verify' | 'setup'; onVerified?: () => void; onSkip?: () => void; }) {
   const [gateState, setGateState] = useState<GateState>('checking');
   const [errorMessage, setErrorMessage] = useState('');
   const [hasPasskey, setHasPasskey] = useState(false);
@@ -27,6 +27,7 @@ export default function PasskeyGate({ children }: { children: React.ReactNode })
     const result = await authenticateWithPasskey();
     if (result.ok) {
       setGateState('ready');
+      onVerified?.();
     } else {
       setGateState('error');
       setErrorMessage(result.error || 'Fingerprint verification failed. Please try again or use another sign-in method.');
@@ -41,6 +42,7 @@ export default function PasskeyGate({ children }: { children: React.ReactNode })
     if (result.ok) {
       setHasPasskey(true);
       setGateState('ready');
+      onVerified?.();
     } else {
       setErrorMessage(result.error || 'Could not set up fingerprint sign-in.');
     }
@@ -91,7 +93,7 @@ export default function PasskeyGate({ children }: { children: React.ReactNode })
     );
   }
 
-  if (hasPasskey) {
+  const showVerifyScreen = mode ? mode === 'verify' : hasPasskey; if (showVerifyScreen) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-950 px-4">
         <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-8 text-center shadow-2xl">
@@ -134,7 +136,7 @@ export default function PasskeyGate({ children }: { children: React.ReactNode })
           {isSettingUp ? 'Setting up...' : 'Set up fingerprint'}
         </button>
         <button
-          onClick={() => setGateState('ready')}
+          onClick={() => { setGateState('ready'); onSkip?.(); }}
           className="mt-3 w-full rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-300 hover:bg-slate-800"
         >
           Skip for now
