@@ -16,6 +16,13 @@ import {
   X,
   FileWarning,
   Printer,
+  Video,
+  Camera,
+  ScanLine,
+  Type,
+  FileText,
+  Paperclip,
+  Trash2,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/authContext';
@@ -129,24 +136,84 @@ function StatusBar() {
   );
 }
 
+interface MediaAttachment {
+  id: string;
+  type: 'video' | 'picture' | 'scan' | 'text' | 'pdf';
+  name: string;
+  dataUrl: string;
+  size: number;
+}
+
+const MEDIA_TYPES = [
+  { key: 'video' as const, label: 'Video', icon: Video, accept: 'video/*', color: 'text-blue-400', bg: 'bg-blue-900/30', border: 'border-blue-700/40', hoverBg: 'hover:bg-blue-900/50' },
+  { key: 'picture' as const, label: 'Photo', icon: Camera, accept: 'image/*', color: 'text-emerald-400', bg: 'bg-emerald-900/30', border: 'border-emerald-700/40', hoverBg: 'hover:bg-emerald-900/50' },
+  { key: 'scan' as const, label: 'Scan', icon: ScanLine, accept: 'image/*', color: 'text-amber-400', bg: 'bg-amber-900/30', border: 'border-amber-700/40', hoverBg: 'hover:bg-amber-900/50' },
+  { key: 'text' as const, label: 'Text', icon: Type, accept: '.txt,.csv,.log,.md', color: 'text-slate-300', bg: 'bg-slate-800/50', border: 'border-slate-600/40', hoverBg: 'hover:bg-slate-700/50' },
+  { key: 'pdf' as const, label: 'PDF', icon: FileText, accept: '.pdf', color: 'text-red-300', bg: 'bg-red-900/20', border: 'border-red-700/30', hoverBg: 'hover:bg-red-900/40' },
+];
+
+function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 function EvidenceModal({ onClose, userId }: { onClose: () => void; userId: string }) {
   const [description, setDescription] = useState('');
   const [timestamp, setTimestamp] = useState(new Date().toISOString().slice(0, 16));
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [loggedAt, setLoggedAt] = useState<string | null>(null);
+  const [attachments, setAttachments] = useState<MediaAttachment[]>([]);
   const overlayRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [pendingMediaType, setPendingMediaType] = useState<MediaAttachment['type'] | null>(null);
+
+  const handleMediaClick = (type: MediaAttachment['type'], accept: string) => {
+    setPendingMediaType(type);
+    if (fileInputRef.current) {
+      fileInputRef.current.accept = accept;
+      fileInputRef.current.value = '';
+      fileInputRef.current.click();
+    }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !pendingMediaType) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const dataUrl = ev.target?.result as string;
+      setAttachments(prev => [...prev, {
+        id: crypto.randomUUID(),
+        type: pendingMediaType,
+        name: file.name,
+        dataUrl,
+        size: file.size,
+      }]);
+      setPendingMediaType(null);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const removeAttachment = (id: string) => {
+    setAttachments(prev => prev.filter(a => a.id !== id));
+  };
 
   const handleSubmit = async () => {
     if (!description.trim()) return;
     setSubmitting(true);
     const now = new Date().toISOString();
 
+    const attachmentSummary = attachments.length > 0
+      ? ` | Attachments (${attachments.length}): ${attachments.map(a => `${a.type.toUpperCase()}:${a.name}`).join(', ')}`
+      : '';
+
     await supabase.from('audit_log_entries').insert({
       user_id: userId,
       module: 'EvidenceInput',
       action: '4:11_INPUT',
-      detail: `[HIGH-PRIORITY EVIDENCE] Timestamp: ${new Date(timestamp).toLocaleString()} — ${description.trim()}`,
+      detail: `[HIGH-PRIORITY EVIDENCE] Timestamp: ${new Date(timestamp).toLocaleString()} — ${description.trim()}${attachmentSummary}`,
       severity: 'critical',
       entity_type: 'evidence',
     });
@@ -200,6 +267,12 @@ function EvidenceModal({ onClose, userId }: { onClose: () => void; userId: strin
             <label>Module</label>
             <div class="value">EvidenceInput · Action: 4:11_INPUT · Severity: CRITICAL</div>
           </div>
+          ${attachments.length > 0 ? `
+          <div class="field">
+            <label>Attachments (${attachments.length})</label>
+            <div class="value">${attachments.map(a => `[${a.type.toUpperCase()}] ${a.name} (${formatBytes(a.size)})`).join('\n')}</div>
+          </div>
+          ` : ''}
           <div class="footer">
             <p>This document is an official federal-nexus audit record. Printed from SOVEREIGN v3.0 Tactical Platform.</p>
             <p>Printed: ${new Date().toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'long' })}</p>
@@ -236,13 +309,74 @@ function EvidenceModal({ onClose, userId }: { onClose: () => void; userId: strin
         <div className="px-6 py-5 space-y-5">
           {!submitted ? (
             <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                className="hidden"
+                onChange={handleFileChange}
+              />
+
+              <div>
+                <label className="block text-[10px] font-semibold text-slate-400 uppercase tracking-widest mb-2">
+                  Attach Media
+                </label>
+                <div className="flex items-center gap-2">
+                  {MEDIA_TYPES.map(({ key, label, icon: Icon, accept, color, bg, border, hoverBg }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => handleMediaClick(key, accept)}
+                      className={`flex-1 flex flex-col items-center gap-1.5 py-2.5 rounded-xl border ${bg} ${border} ${hoverBg} transition-all group`}
+                      title={`Attach ${label}`}
+                    >
+                      <Icon className={`w-4 h-4 ${color}`} />
+                      <span className={`text-[9px] font-semibold tracking-widest uppercase ${color} opacity-80`}>{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {attachments.length > 0 && (
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-400 uppercase tracking-widest mb-2">
+                    Attached Files ({attachments.length})
+                  </label>
+                  <div className="space-y-1.5">
+                    {attachments.map(att => {
+                      const meta = MEDIA_TYPES.find(m => m.key === att.type)!;
+                      const Icon = meta.icon;
+                      return (
+                        <div key={att.id} className={`flex items-center gap-2.5 px-3 py-2 rounded-lg border ${meta.bg} ${meta.border}`}>
+                          <Icon className={`w-3.5 h-3.5 ${meta.color} shrink-0`} />
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs text-slate-300 truncate">{att.name}</p>
+                            <p className="text-[9px] text-slate-600 font-mono">{att.type.toUpperCase()} · {formatBytes(att.size)}</p>
+                          </div>
+                          {att.type === 'picture' || att.type === 'scan' ? (
+                            <img src={att.dataUrl} alt={att.name} className="w-8 h-8 rounded object-cover border border-slate-700/50 shrink-0" />
+                          ) : (
+                            <Paperclip className="w-3 h-3 text-slate-600 shrink-0" />
+                          )}
+                          <button
+                            onClick={() => removeAttachment(att.id)}
+                            className="p-1 rounded text-slate-600 hover:text-red-400 hover:bg-red-900/20 transition-all shrink-0"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <label className="block text-[10px] font-semibold text-slate-400 uppercase tracking-widest mb-2">
                   Evidence Description
                 </label>
                 <textarea
                   className="w-full bg-slate-800/60 border border-slate-700/50 rounded-xl px-4 py-3 text-sm text-slate-200 placeholder-slate-600 focus:outline-none focus:border-red-600/60 resize-none leading-relaxed transition-colors"
-                  rows={5}
+                  rows={4}
                   placeholder="Describe the high-priority evidence in detail..."
                   value={description}
                   onChange={e => setDescription(e.target.value)}
@@ -301,6 +435,23 @@ function EvidenceModal({ onClose, userId }: { onClose: () => void; userId: strin
                   <p className="text-[9px] font-semibold text-slate-500 uppercase tracking-widest">Description</p>
                   <p className="text-xs text-slate-300 mt-0.5 leading-relaxed line-clamp-3">{description.trim()}</p>
                 </div>
+                {attachments.length > 0 && (
+                  <div>
+                    <p className="text-[9px] font-semibold text-slate-500 uppercase tracking-widest">Attachments</p>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {attachments.map(att => {
+                        const meta = MEDIA_TYPES.find(m => m.key === att.type)!;
+                        const Icon = meta.icon;
+                        return (
+                          <span key={att.id} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[9px] font-mono border ${meta.bg} ${meta.border} ${meta.color}`}>
+                            <Icon className="w-2.5 h-2.5" />
+                            {att.type.toUpperCase()}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-3 pt-1">
