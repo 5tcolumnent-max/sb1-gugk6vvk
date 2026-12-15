@@ -24,6 +24,7 @@ import ForensicLayer from './ForensicLayer';
 import RoboticsDashboard from './RoboticsDashboard';
 import SafetyScanner from './SafetyScanner';
 import AuditLog from './AuditLog';
+import ThreatAlertBanner from './ThreatAlertBanner';
 
 type SectionId = 'dashboard' | 'forensic_ai' | 'robotics' | 'safety_scanner' | 'audit_log';
 
@@ -514,6 +515,7 @@ export default function SovereignShell() {
           </div>
         )}
 
+        <ThreatAlertBanner />
         <main className={`flex-1 overflow-y-auto pb-16 md:pb-0 ${activeSection === 'dashboard' ? '' : 'p-4 md:p-6'}`}>
           {activeSection === 'dashboard' && (
             <div className="relative">
