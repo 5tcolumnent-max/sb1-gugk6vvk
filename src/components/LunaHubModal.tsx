@@ -19,7 +19,7 @@ const LANE_AVATARS: Record<string, { src: string; position: string }> = {
   Gemini: { src: '/assets/luna-team-banner.webp', position: '97% 50%' },
 };
 
-type HubMessage = { speaker: string; text: string };
+type HubMessage = { speaker: string; text: string; to?: string };
 
 const SEED_MESSAGES: HubMessage[] = [
   { speaker: 'Flip', text: 'Luna, can you hear me?' },
@@ -39,12 +39,15 @@ const SPEAKER_AVATAR_ALT: Record<string, string> = {
   Rex: 'Rex paw print',
 };
 
-// Voice profiles for tap-to-speak. Rex is shaped to sound like a young boy,
-// about eight years old (higher pitch, a touch quicker). Flip's own lines are
-// never spoken — they are his.
+// Voice profiles for tap-to-speak and for the spoken self-introductions.
+// Rex is shaped to sound like a young boy, about eight years old (higher
+// pitch, a touch quicker). Flip's own lines are never spoken — they are his.
 const VOICE_PROFILES: Record<string, { pitch: number; rate: number }> = {
   Rex: { pitch: 1.7, rate: 1.05 },
   Luna: { pitch: 1.1, rate: 1.0 },
+  Moon: { pitch: 1.2, rate: 1.0 },
+  Gemini: { pitch: 1.0, rate: 1.05 },
+  Linda: { pitch: 1.15, rate: 0.95 },
 };
 
 function speak(text: string, speaker: string) {
@@ -72,6 +75,18 @@ export default function LunaHubModal({ onClose }: { onClose: () => void }) {
   const [messages, setMessages] = useState<HubMessage[]>(SEED_MESSAGES);
   const [listening, setListening] = useState(false);
   const recognitionRef = useRef<any>(null);
+  // Who Flip is talking to. Tapping a face (lane row or banner badge) selects
+  // that person: their badge lights and they introduce themselves out loud
+  // through the speaker. Default is Luna, so the panel opens as it always has.
+  // Flip himself is selectable (his badge lights) but no intro is spoken for
+  // him — speak() never speaks Flip.
+  const [selected, setSelected] = useState('Luna');
+
+  const selectPerson = (name: string) => {
+    if (name === selected) return;
+    setSelected(name);
+    speak(`Hi, this is ${name}.`, name);
+  };
 
   const handleTalk = () => {
     const SpeechRecognitionCtor =
@@ -94,7 +109,7 @@ export default function LunaHubModal({ onClose }: { onClose: () => void }) {
     recognition.onresult = (event: any) => {
       const transcript = event?.results?.[0]?.[0]?.transcript;
       if (transcript) {
-        setMessages((prev) => [...prev, { speaker: 'Flip', text: transcript }]);
+        setMessages((prev) => [...prev, { speaker: 'Flip', text: transcript, to: selected }]);
       }
     };
     recognition.onerror = () => { setListening(false); setMicOn(false); };
@@ -134,6 +149,7 @@ export default function LunaHubModal({ onClose }: { onClose: () => void }) {
                 className={`rounded-2xl rounded-tl-sm ${bubblePad} text-left ${SPEAKER_BUBBLES[msg.speaker] || 'bg-slate-800 text-slate-200'} ${speakable ? 'cursor-pointer' : 'cursor-default'}`}
               >
                 {msg.text}
+                {msg.to && <span className="ml-2 text-xs opacity-60">to {msg.to}</span>}
                 {speakable && <Volume2 className={`${lg ? 'h-4 w-4' : 'h-3.5 w-3.5'} ml-2 inline opacity-60`} />}
               </button>
             </li>
@@ -172,7 +188,7 @@ export default function LunaHubModal({ onClose }: { onClose: () => void }) {
 <div className="space-y-4">
 <div className="flex items-center gap-2 rounded-xl bg-slate-800/70 border border-slate-700/60 px-3.5 py-2.5">
 <Volume2 className={`h-5 w-5 ${listenOn ? 'text-green-400' : 'text-red-400'}`} />
-<span className="text-sm font-bold text-white">Now speaking: Luna</span>
+<span className="text-sm font-bold text-white">You&apos;re talking to: {selected}</span>
 <span className="ml-auto flex items-center gap-1.5 text-xs text-slate-300">
 <Mic className={`h-4 w-4 ${micOn ? 'text-green-400' : 'text-red-400'}`} />
 {micOn ? 'Mic on' : 'Mic off'}
@@ -183,20 +199,20 @@ export default function LunaHubModal({ onClose }: { onClose: () => void }) {
 <span className="badge-active absolute h-14 w-14 -translate-x-1/2 -translate-y-1/2 rounded-full" style={{ left: '59%', top: '60%' }} title="Luna is speaking" />
 </div>
 <div className="grid grid-cols-5 gap-2">
-{['Linda', 'Moon', 'Luna', 'Gemini', 'Rex'].map((name) => { const lane = LUNA_LANES.find((l) => l.name === name); if (!lane) return null; return (<div key={lane.name} className="flex flex-col items-center gap-1.5"><span className={`relative flex h-12 w-12 items-center justify-center rounded-full border text-base font-bold ${lane.badge} ${lane.active ? 'badge-active' : ''}`} title={`${lane.name} sender badge`}>{lane.initial}{LANE_AVATARS[lane.name] && (<img src={LANE_AVATARS[lane.name].src} alt={`${lane.name} avatar`} onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: LANE_AVATARS[lane.name].position }} className="absolute inset-0 h-12 w-12 rounded-full object-cover" />)}{lane.icon === 'moon' && <Moon className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-blue-950 p-0.5 text-sky-300" />}{lane.icon === 'heart' && <Heart className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-amber-950 p-0.5 text-amber-300" />}</span><span className="text-xs font-bold text-slate-300">{lane.name}</span></div>); })}
+{['Linda', 'Moon', 'Luna', 'Gemini', 'Rex'].map((name) => { const lane = LUNA_LANES.find((l) => l.name === name); if (!lane) return null; return (<div key={lane.name} onClick={() => selectPerson(lane.name)} title={`Tap to talk to ${lane.name}`} className="flex cursor-pointer flex-col items-center gap-1.5"><span className={`relative flex h-12 w-12 items-center justify-center rounded-full border text-base font-bold ${lane.badge} ${lane.name === selected ? 'badge-active' : ''}`} title={`${lane.name} sender badge`}>{lane.initial}{LANE_AVATARS[lane.name] && (<img src={LANE_AVATARS[lane.name].src} alt={`${lane.name} avatar`} onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: LANE_AVATARS[lane.name].position }} className="absolute inset-0 h-12 w-12 rounded-full object-cover" />)}{lane.icon === 'moon' && <Moon className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-blue-950 p-0.5 text-sky-300" />}{lane.icon === 'heart' && <Heart className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-amber-950 p-0.5 text-amber-300" />}</span><span className="text-xs font-bold text-slate-300">{lane.name}</span></div>); })}
 </div>
 <div className="border-t border-slate-800 pt-4">
 <h3 className="text-base font-bold text-white mb-3">Conversation</h3>
 {renderConversation('lg')}
-<p className="mt-3 text-xs text-slate-500">Tap any message to hear it spoken. Rex speaks in a young boy&apos;s voice, about eight years old. Live replies from Luna come through the bridge — that&apos;s the next layer.</p>
+<p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked. Live replies come through the bridge — that&apos;s the next layer.</p>
 </div>
 </div>
 ) : (
 <>
 <ul className="divide-y divide-slate-800/60">
             {LUNA_LANES.map((lane) => (
-              <li key={lane.name} className="flex items-center gap-3 py-2.5">
-                <span className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-sm font-bold ${lane.badge} ${lane.active ? 'badge-active' : ''}`} title={`${lane.name} sender badge`}>
+              <li key={lane.name} onClick={() => selectPerson(lane.name)} title={`Tap to talk to ${lane.name}`} className="flex cursor-pointer items-center gap-3 py-2.5">
+                <span className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-sm font-bold ${lane.badge} ${lane.name === selected ? 'badge-active' : ''}`} title={`${lane.name} sender badge`}>
                   {lane.initial}{LANE_AVATARS[lane.name] && (<img src={LANE_AVATARS[lane.name].src} alt={`${lane.name} avatar`} onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: LANE_AVATARS[lane.name].position }} className="absolute inset-0 h-9 w-9 rounded-full object-cover" />)}
                   {lane.icon === 'moon' && <Moon className="absolute -bottom-1 -right-1 h-3.5 w-3.5 rounded-full bg-blue-950 p-0.5 text-sky-300" />}
                   {lane.icon === 'heart' && <Heart className="absolute -bottom-1 -right-1 h-3.5 w-3.5 rounded-full bg-amber-950 p-0.5 text-amber-300" />}
@@ -208,8 +224,9 @@ export default function LunaHubModal({ onClose }: { onClose: () => void }) {
           </ul>
           <div className="mt-5 border-t border-slate-800 pt-4">
 <h3 className="text-sm font-bold text-white mb-3">Conversation</h3>
+<p className="mb-3 text-xs text-slate-400">Talking to: <span className="font-bold text-sky-300">{selected}</span> — tap a face to switch.</p>
 {renderConversation('sm')}
-<p className="mt-3 text-xs text-slate-500">Tap any message to hear it spoken. Rex speaks in a young boy&apos;s voice, about eight years old. Live replies from Luna come through the bridge — that&apos;s the next layer.</p>
+<p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked. Live replies come through the bridge — that&apos;s the next layer.</p>
 </div>
 <p className="mt-4 text-xs text-slate-500">Static lane list. No live data yet.</p>
 </>)}
