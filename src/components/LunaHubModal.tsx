@@ -1,5 +1,5 @@
-import { useRef } from 'react';
-import { Heart, Moon, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Heart, Maximize2, Mic, Minimize2, Moon, X } from 'lucide-react';
 
 const LUNA_LANES = [
   { name: 'Flip', detail: 'Owner. Reads every lane.', initial: 'F', badge: 'bg-zinc-700 text-white border-zinc-400', icon: null, active: false },
@@ -11,7 +11,7 @@ const LUNA_LANES = [
 ];
 
 export default function LunaHubModal({ onClose }: { onClose: () => void }) {
-  const overlayRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null); const [micOn, setMicOn] = useState(false); const [expanded, setExpanded] = useState(false);
 
   return (
     <div
@@ -19,8 +19,7 @@ export default function LunaHubModal({ onClose }: { onClose: () => void }) {
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm"
       onClick={(e) => { if (e.target === overlayRef.current) onClose(); }}
     >
-      <div className="relative w-full max-w-lg mx-4 bg-slate-900 border border-sky-700/50 rounded-2xl shadow-2xl">
-        <img src="/assets/luna-team-banner.webp" alt="Luna Hub team" className="w-full rounded-t-2xl object-cover" />
+      <div className={`relative w-full ${expanded ? 'max-w-3xl' : 'max-w-lg'} mx-4 bg-slate-900 border border-sky-700/50 rounded-2xl shadow-2xl`}>
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800">
           <div className="flex items-center gap-3">
             <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-sky-500/10 border border-sky-500/30">
@@ -28,9 +27,13 @@ export default function LunaHubModal({ onClose }: { onClose: () => void }) {
             </div>
             <h2 className="text-lg font-bold text-white">Luna Hub</h2>
           </div>
+          <div className="flex items-center gap-1.5">
+          <button onClick={() => setMicOn(!micOn)} aria-label={micOn ? 'Mute microphone' : 'Talk'} title="Talk" className={`p-1.5 rounded-lg transition-colors ${micOn ? 'text-sky-300 bg-sky-500/20' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}><Mic className="w-4 h-4" /></button>
+          <button onClick={() => setExpanded(!expanded)} aria-label={expanded ? 'Exit fullscreen' : 'Expand'} title="Expand" className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">{expanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}</button>
           <button onClick={onClose} aria-label="Close Luna Hub" title="Close" className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">
             <X className="w-4 h-4" />
           </button>
+        </div>
         </div>
         <div className="px-6 py-5">
           <p className="text-sm text-slate-400 mb-4">Everybody reads. Nobody rewrites another&apos;s notes.</p>
