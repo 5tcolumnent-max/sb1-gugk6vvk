@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Rex paw print">
+  <g fill="#dfa960">
+    <ellipse cx="50" cy="69" rx="18" ry="14"/>
+    <ellipse cx="21" cy="45" rx="7.5" ry="10.5" transform="rotate(-18 21 45)"/>
+    <ellipse cx="39" cy="33" rx="7.5" ry="11" transform="rotate(-6 39 33)"/>
+    <ellipse cx="61" cy="33" rx="7.5" ry="11" transform="rotate(6 61 33)"/>
+    <ellipse cx="79" cy="45" rx="7.5" ry="10.5" transform="rotate(18 79 45)"/>
+  </g>
+</svg>
