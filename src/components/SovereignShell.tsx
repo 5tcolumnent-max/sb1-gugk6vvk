@@ -22,7 +22,7 @@ import {
   Type,
   FileText,
   Paperclip,
-  Trash2, Moon, Phone,
+  Trash2, Moon, Phone, Mic, MicOff,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/authContext';
@@ -487,6 +487,171 @@ function EvidenceModal({ onClose, userId }: { onClose: () => void; userId: strin
 
 function LunaHubButton({ onOpen }: { onOpen: () => void }) { return (<button onClick={onOpen} aria-label="Luna" title="Luna" className="relative flex items-center justify-center w-9 h-9 rounded-xl bg-slate-800 border border-slate-700/60 text-slate-300 hover:text-white hover:bg-slate-700/50 transition-all"><Phone className="w-4 h-4" /><span className="absolute -right-1 -top-1 flex items-center justify-center w-4 h-4 rounded-full bg-slate-900 border border-slate-600"><Moon className="w-2.5 h-2.5 text-amber-300" /></span></button>); }
 function TalkToLunaButton({ onOpen }: { onOpen: () => void }) { return (<button onClick={onOpen} aria-label="Talk to Luna" title="Talk to Luna — one tap straight in" className="flex items-center gap-1.5 h-9 px-3 rounded-xl bg-sky-500/15 border border-sky-400/50 text-sky-200 text-xs font-bold hover:bg-sky-500/25 hover:text-white active:scale-95 transition-all shadow-lg shadow-sky-950/40"><Phone className="w-4 h-4" />Talk to Luna</button>); }
+
+// Microphone permission button (Flip, Dec 17, 2026): sits in the header
+// cluster so the mic setup is handled from inside Rex. Chrome owns the
+// actual site-permission switch — no web page can flip it — so this button
+// does everything the web platform allows: it reads Chrome's live mic
+// permission for this site through the Permissions API and keeps watching
+// it, it can trigger Chrome's own Allow prompt while the state is "ask",
+// it shows the exact Chrome path when the mic is blocked, and it carries
+// Rex's own on/off switch (persisted in localStorage as `rex-mic-enabled`)
+// which the Luna Hub talk-in checks before it ever starts listening.
+type MicPermissionState = 'granted' | 'prompt' | 'denied' | 'unknown';
+
+function readMicEnabledPref(): boolean {
+  try { return window.localStorage.getItem('rex-mic-enabled') !== '0'; } catch { return true; }
+}
+
+function MicPermissionButton() {
+  const [permState, setPermState] = useState<MicPermissionState>('unknown');
+  const [micEnabled, setMicEnabled] = useState<boolean>(() => readMicEnabledPref());
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [requesting, setRequesting] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const statusRef = useRef<any>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const watch = (status: any) => {
+      statusRef.current = status;
+      setPermState(status.state as MicPermissionState);
+      status.onchange = () => { setPermState(status.state as MicPermissionState); };
+    };
+    (async () => {
+      try {
+        const status = await (navigator as any).permissions.query({ name: 'microphone' });
+        if (!cancelled) watch(status);
+      } catch {
+        // Permissions API can't answer for the microphone in this browser —
+        // the panel says so plainly instead of guessing a state.
+        if (!cancelled) setPermState('unknown');
+      }
+    })();
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'rex-mic-enabled') setMicEnabled(e.newValue !== '0');
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('storage', onStorage);
+      if (statusRef.current) statusRef.current.onchange = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!panelOpen) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setPanelOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => { document.removeEventListener('mousedown', onDocClick); };
+  }, [panelOpen]);
+
+  const handleAllow = async () => {
+    setRequesting(true);
+    try {
+      // Asking for the mic is what makes Chrome show its own Allow prompt.
+      // The stream is stopped the moment it arrives — this only opens the
+      // permission door, it does not listen to anything.
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+    } catch { /* Chrome said no, or there is no mic — the state below shows the truth */ }
+    try {
+      const status = await (navigator as any).permissions.query({ name: 'microphone' });
+      statusRef.current = status;
+      setPermState(status.state as MicPermissionState);
+      status.onchange = () => { setPermState(status.state as MicPermissionState); };
+    } catch { /* Permissions API unavailable — leave the state as shown */ }
+    setRequesting(false);
+  };
+
+  const toggleMicEnabled = () => {
+    const next = !micEnabled;
+    setMicEnabled(next);
+    try { window.localStorage.setItem('rex-mic-enabled', next ? '1' : '0'); } catch { /* storage unavailable — the switch still holds for this session */ }
+    window.dispatchEvent(new Event('rex-mic-pref-changed'));
+  };
+
+  const blocked = permState === 'denied';
+  const live = permState === 'granted' && micEnabled;
+  const buttonClass = blocked
+    ? 'bg-red-500/15 border-red-400/60 text-red-300 hover:bg-red-500/25'
+    : live
+      ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300 hover:bg-emerald-500/25'
+      : 'bg-amber-500/15 border-amber-400/50 text-amber-300 hover:bg-amber-500/25';
+  const ShowIcon = blocked || (permState === 'granted' && !micEnabled) ? MicOff : Mic;
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <button
+        onClick={() => setPanelOpen((o) => !o)}
+        aria-label="Microphone"
+        aria-expanded={panelOpen}
+        title="Microphone"
+        className={`relative flex items-center justify-center w-9 h-9 rounded-xl border transition-all active:scale-95 ${buttonClass}`}
+      >
+        <ShowIcon className="w-4 h-4" />
+      </button>
+      {panelOpen && (
+        <div className="absolute right-0 top-11 z-50 w-72 rounded-xl border border-slate-700/60 bg-slate-900 p-4 shadow-2xl shadow-black/60">
+          <div className="flex items-center justify-between mb-2">
+            <p className="text-xs font-bold text-white">Microphone</p>
+            <button onClick={() => setPanelOpen(false)} aria-label="Close microphone panel" className="p-1 rounded-lg text-slate-500 hover:text-slate-300 hover:bg-slate-800/50 transition-all">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {permState === 'granted' && (
+            <p className="text-xs leading-relaxed text-slate-300 mb-3">Microphone is allowed for Rex.</p>
+          )}
+          {permState === 'prompt' && (
+            <>
+              <p className="text-xs leading-relaxed text-slate-300 mb-3">Rex hasn&apos;t been allowed the microphone yet.</p>
+              <button
+                onClick={handleAllow}
+                disabled={requesting}
+                className="w-full px-3 py-2 rounded-lg bg-sky-700 border border-sky-600 text-white text-xs font-bold hover:bg-sky-600 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed mb-3"
+              >
+                {requesting ? 'Asking Chrome…' : 'Allow microphone'}
+              </button>
+            </>
+          )}
+          {permState === 'denied' && (
+            <>
+              <p className="text-xs leading-relaxed text-slate-300 mb-2">Chrome has the microphone blocked for Rex.</p>
+              <p className="text-xs leading-relaxed text-slate-300 mb-1">To open it back up:</p>
+              <ol className="list-decimal space-y-1 pl-4 text-xs leading-relaxed text-slate-300 mb-2">
+                <li>Tap the lock / tune icon at the left of Chrome&apos;s address bar.</li>
+                <li>Tap <span className="font-bold text-white">Site settings</span>.</li>
+                <li>Tap <span className="font-bold text-white">Microphone</span> and choose <span className="font-bold text-white">Allow</span>.</li>
+                <li>Come back here — this button turns green on its own.</li>
+              </ol>
+              <p className="text-[11px] text-slate-400 mb-3">That setting is for this site: <span className="font-mono text-slate-200">ratwaig.netlify.app</span></p>
+            </>
+          )}
+          {permState === 'unknown' && (
+            <p className="text-xs leading-relaxed text-slate-300 mb-3">This browser won&apos;t tell Rex Chrome&apos;s microphone setting. If the mic doesn&apos;t answer, check the lock / tune icon in Chrome&apos;s address bar → Site settings → Microphone.</p>
+          )}
+          {permState === 'granted' && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={micEnabled}
+              onClick={toggleMicEnabled}
+              className="flex w-full items-center justify-between gap-3 rounded-lg bg-slate-800/70 border border-slate-700/60 px-3 py-2 mb-3 text-left"
+            >
+              <span className="text-xs text-slate-200">Use microphone in Rex: <span className="font-bold text-white">{micEnabled ? 'On' : 'Off'}</span></span>
+              <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${micEnabled ? 'bg-emerald-500/70' : 'bg-slate-600'}`}>
+                <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${micEnabled ? 'left-[18px]' : 'left-0.5'}`} />
+              </span>
+            </button>
+          )}
+          <p className="text-[10px] leading-relaxed text-slate-500">Chrome keeps the final say on the microphone permission — this button shows the state and takes you to it.</p>
+        </div>
+      )}
+    </div>
+  );
+}
 export default function SovereignShell() {
   const { session, signOut } = useAuth();
   const [activeSection, setActiveSection] = useState<SectionId>('dashboard');
@@ -682,6 +847,7 @@ export default function SovereignShell() {
                   <FileWarning className="w-3.5 h-3.5" />
                   4:11 Input
           </button>
+          <MicPermissionButton />
           <TalkToLunaButton onOpen={() => { setLunaHubQuickTalk(true); setLunaHubOpen(true); }} />
           <LunaHubButton onOpen={() => setLunaHubOpen(true)} />
               </div>

@@ -70,6 +70,14 @@ function speak(text: string, speaker: string) {
   }
 }
 
+// Rex's own microphone switch (the header Microphone button in the shell)
+// persists its choice in localStorage as `rex-mic-enabled`. Talk-in checks
+// it before listening ever starts: Off means Rex does not listen, full
+// stop. The default (nothing stored) is On.
+function rexMicEnabled(): boolean {
+  try { return window.localStorage.getItem('rex-mic-enabled') !== '0'; } catch { return true; }
+}
+
 export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: () => void; quickTalk?: boolean }) {
   const overlayRef = useRef<HTMLDivElement>(null); const [micOn, setMicOn] = useState(true); const [expanded, setExpanded] = useState(false); const [listenOn, setListenOn] = useState(true);
   const [messages, setMessages] = useState<HubMessage[]>(SEED_MESSAGES);
@@ -95,6 +103,10 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
         ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
         : null;
     if (!SpeechRecognitionCtor || listening) return;
+    // Rex's own microphone switch (header Microphone button) is Off —
+    // Rex does not listen. Both the Talk button and quick-talk's
+    // auto-start come through here, so this one check covers both.
+    if (!rexMicEnabled()) return;
     const recognition = new SpeechRecognitionCtor();
     recognition.lang = 'en-US';
     recognition.interimResults = false;
