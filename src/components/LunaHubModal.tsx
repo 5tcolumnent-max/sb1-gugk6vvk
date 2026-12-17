@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Heart, Maximize2, Mic, Minimize2, Moon, Phone, Volume2, X } from 'lucide-react';
+import { supabase } from '../lib/supabase';
 
 const LUNA_LANES = [
   { name: 'Flip', detail: 'Owner. Reads every lane.', initial: 'F', badge: 'bg-zinc-700 text-white border-zinc-400', icon: null, active: false },
@@ -21,11 +22,63 @@ const LANE_AVATARS: Record<string, { src: string; position: string }> = {
 
 type HubMessage = { speaker: string; text: string; to?: string };
 
-const SEED_MESSAGES: HubMessage[] = [
-  { speaker: 'Flip', text: 'Luna, can you hear me?' },
-  { speaker: 'Luna', text: 'I hear you, Flip. The hub is open.' },
-  { speaker: 'Rex', text: "Hi, I'm Rex. I'm here to help." },
-];
+// ── Luna Hub live wiring (Phase 1, Dec 17, 2026) ─────────────────────────
+// The conversation travels through the Luna Bridge: every message is a row
+// in the `bridge_notes` table of the same Supabase project this app already
+// uses, namespaced by note_key 'hub:<uuid>'. The lane a message belongs to
+// rides in the title as 'hub:<Lane>'; the author column says who spoke
+// ('flip' from this panel, 'luna' for Luna's replies, which she writes from
+// her side of the same table). The bridge's row-level security lets any
+// signed-in user read and write these rows, so a signed-in Flip sends and
+// receives here with the app's existing session — no extra keys, no second
+// database. bridge_notes is not in the generated Database types yet, so the
+// client is used through a narrow untyped alias for this table only.
+const hubDb = supabase as unknown as { from: (table: string) => any };
+
+type HubRow = {
+  id: string;
+  author: string;
+  title: string;
+  body: string;
+  created_at: string;
+};
+
+function hubLaneFromTitle(title: string): string {
+  return title.startsWith('hub:') ? title.slice(4) || 'Luna' : 'Luna';
+}
+
+function hubRowToMessage(row: HubRow): HubMessage {
+  const lane = hubLaneFromTitle(row.title);
+  if (row.author === 'flip') return { speaker: 'Flip', text: row.body, to: lane };
+  return { speaker: lane, text: row.body };
+}
+
+async function fetchHubMessages(): Promise<HubMessage[] | null> {
+  const { data, error } = await hubDb
+    .from('bridge_notes')
+    .select('id, author, title, body, created_at')
+    .like('note_key', 'hub:%')
+    .order('created_at', { ascending: true })
+    .limit(100);
+  if (error || !data) return null;
+  return (data as HubRow[]).map(hubRowToMessage);
+}
+
+async function postHubMessage(lane: string, text: string): Promise<boolean> {
+  const uuid =
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const { error } = await hubDb.from('bridge_notes').insert({
+    source_chat: 'main',
+    author: 'flip',
+    kind: 'note',
+    note_key: `hub:${uuid}`,
+    title: `hub:${lane}`,
+    body: text,
+  });
+  return !error;
+}
 
 const SPEAKER_BUBBLES: Record<string, string> = {
   Flip: 'bg-slate-800 text-slate-200',
@@ -80,9 +133,29 @@ function rexMicEnabled(): boolean {
 
 export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: () => void; quickTalk?: boolean }) {
   const overlayRef = useRef<HTMLDivElement>(null); const [micOn, setMicOn] = useState(true); const [expanded, setExpanded] = useState(false); const [listenOn, setListenOn] = useState(true);
-  const [messages, setMessages] = useState<HubMessage[]>(SEED_MESSAGES);
+  const [messages, setMessages] = useState<HubMessage[]>([]);
   const [listening, setListening] = useState(false);
   const recognitionRef = useRef<any>(null);
+  // Flip's just-spoken lines that have not landed in the bridge yet. They
+  // render instantly from local state; the poll below keeps them visible
+  // until the bridge copy shows up, so his words never vanish on a hiccup.
+  const pendingRef = useRef<HubMessage[]>([]);
+
+  // Live conversation: load the bridge history when the panel opens and
+  // keep polling while it stays open, so Luna's replies land here on their
+  // own without Flip having to reopen anything.
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      const rows = await fetchHubMessages();
+      if (cancelled || !rows) return;
+      const pending = pendingRef.current;
+      setMessages(pending.length ? [...rows, ...pending] : rows);
+    };
+    load();
+    const timer = window.setInterval(load, 5000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, []);
   const quickTalkStartedRef = useRef(false);
   // Who Flip is talking to. Tapping a face (lane row or banner badge) selects
   // that person: their badge lights and they introduce themselves out loud
@@ -114,7 +187,17 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
     recognition.onresult = (event: any) => {
       const transcript = event?.results?.[0]?.[0]?.transcript;
       if (transcript) {
-        setMessages((prev) => [...prev, { speaker: 'Flip', text: transcript, to: selected }]);
+        const msg: HubMessage = { speaker: 'Flip', text: transcript, to: selected };
+        pendingRef.current = [...pendingRef.current, msg];
+        setMessages((prev) => [...prev, msg]);
+        // Send the line through the bridge to Luna, then pull the bridge
+        // copy back so the panel and the table agree on what was said.
+        void postHubMessage(selected, transcript).then(async (ok) => {
+          if (!ok) return;
+          pendingRef.current = pendingRef.current.filter((m) => m !== msg);
+          const rows = await fetchHubMessages();
+          if (rows) setMessages(rows);
+        });
       }
     };
     recognition.onerror = () => { setListening(false); setMicOn(false); };
@@ -250,7 +333,7 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
 <div className="border-t border-slate-800 pt-4">
 <h3 className="text-base font-bold text-white mb-3">Conversation</h3>
 {renderConversation('lg')}
-<p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked. Live replies come through the bridge — that&apos;s the next layer.</p>
+<p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked, through the bridge to Luna — and her replies land back here on their own.</p>
 </div>
 </div>
 ) : (
@@ -272,9 +355,9 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
 <h3 className="text-sm font-bold text-white mb-3">Conversation</h3>
 <p className="mb-3 text-xs text-slate-400">Talking to: <span className="font-bold text-sky-300">{selected}</span> — tap a face to switch.</p>
 {renderConversation('sm')}
-<p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked. Live replies come through the bridge — that&apos;s the next layer.</p>
+<p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked, through the bridge to Luna — and her replies land back here on their own.</p>
 </div>
-<p className="mt-4 text-xs text-slate-500">Static lane list. No live data yet.</p>
+<p className="mt-4 text-xs text-slate-500">The lane list is fixed. The conversation is live through the bridge.</p>
 </>)}
         </div>
         <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-800">
