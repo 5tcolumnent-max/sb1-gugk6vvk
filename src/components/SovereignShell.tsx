@@ -486,10 +486,11 @@ function EvidenceModal({ onClose, userId }: { onClose: () => void; userId: strin
 }
 
 function LunaHubButton({ onOpen }: { onOpen: () => void }) { return (<button onClick={onOpen} aria-label="Luna" title="Luna" className="relative flex items-center justify-center w-9 h-9 rounded-xl bg-slate-800 border border-slate-700/60 text-slate-300 hover:text-white hover:bg-slate-700/50 transition-all"><Phone className="w-4 h-4" /><span className="absolute -right-1 -top-1 flex items-center justify-center w-4 h-4 rounded-full bg-slate-900 border border-slate-600"><Moon className="w-2.5 h-2.5 text-amber-300" /></span></button>); }
+function TalkToLunaButton({ onOpen }: { onOpen: () => void }) { return (<button onClick={onOpen} aria-label="Talk to Luna" title="Talk to Luna — one tap straight in" className="flex items-center gap-1.5 h-9 px-3 rounded-xl bg-sky-500/15 border border-sky-400/50 text-sky-200 text-xs font-bold hover:bg-sky-500/25 hover:text-white active:scale-95 transition-all shadow-lg shadow-sky-950/40"><Phone className="w-4 h-4" />Talk to Luna</button>); }
 export default function SovereignShell() {
   const { session, signOut } = useAuth();
   const [activeSection, setActiveSection] = useState<SectionId>('dashboard');
-  const [collapsed, setCollapsed] = useState(false); const [lunaHubOpen, setLunaHubOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false); const [lunaHubOpen, setLunaHubOpen] = useState(false); const [lunaHubQuickTalk, setLunaHubQuickTalk] = useState(false);
   const [evidenceModalOpen, setEvidenceModalOpen] = useState(() => {
     return new URLSearchParams(window.location.search).get('action') === 'open-411';
   });
@@ -681,6 +682,7 @@ export default function SovereignShell() {
                   <FileWarning className="w-3.5 h-3.5" />
                   4:11 Input
           </button>
+          <TalkToLunaButton onOpen={() => { setLunaHubQuickTalk(true); setLunaHubOpen(true); }} />
           <LunaHubButton onOpen={() => setLunaHubOpen(true)} />
               </div>
               <Dashboard onOpenLunaHub={() => setLunaHubOpen(true)} />
@@ -733,7 +735,7 @@ export default function SovereignShell() {
           onClose={handleCloseModal}
         />
       )}
-      {lunaHubOpen && <LunaHubModal onClose={() => setLunaHubOpen(false)} />}
+      {lunaHubOpen && <LunaHubModal quickTalk={lunaHubQuickTalk} onClose={() => { setLunaHubOpen(false); setLunaHubQuickTalk(false); }} />}
     </div>
   );
 }

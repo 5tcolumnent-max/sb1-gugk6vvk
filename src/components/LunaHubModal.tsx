@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { Heart, Maximize2, Mic, Minimize2, Moon, Volume2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Heart, Maximize2, Mic, Minimize2, Moon, Phone, Volume2, X } from 'lucide-react';
 
 const LUNA_LANES = [
   { name: 'Flip', detail: 'Owner. Reads every lane.', initial: 'F', badge: 'bg-zinc-700 text-white border-zinc-400', icon: null, active: false },
@@ -70,11 +70,12 @@ function speak(text: string, speaker: string) {
   }
 }
 
-export default function LunaHubModal({ onClose }: { onClose: () => void }) {
+export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: () => void; quickTalk?: boolean }) {
   const overlayRef = useRef<HTMLDivElement>(null); const [micOn, setMicOn] = useState(true); const [expanded, setExpanded] = useState(false); const [listenOn, setListenOn] = useState(true);
   const [messages, setMessages] = useState<HubMessage[]>(SEED_MESSAGES);
   const [listening, setListening] = useState(false);
   const recognitionRef = useRef<any>(null);
+  const quickTalkStartedRef = useRef(false);
   // Who Flip is talking to. Tapping a face (lane row or banner badge) selects
   // that person: their badge lights and they introduce themselves out loud
   // through the speaker. Default is Luna, so the panel opens as it always has.
@@ -88,20 +89,12 @@ export default function LunaHubModal({ onClose }: { onClose: () => void }) {
     speak(`Hi, this is ${name}.`, name);
   };
 
-  const handleTalk = () => {
+  const startListening = () => {
     const SpeechRecognitionCtor =
       typeof window !== 'undefined'
         ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
         : null;
-    if (!SpeechRecognitionCtor) {
-      // No speech recognition in this browser — keep the plain toggle behavior.
-      setMicOn(!micOn);
-      return;
-    }
-    if (listening) {
-      try { recognitionRef.current?.stop(); } catch { /* already stopped */ }
-      return;
-    }
+    if (!SpeechRecognitionCtor || listening) return;
     const recognition = new SpeechRecognitionCtor();
     recognition.lang = 'en-US';
     recognition.interimResults = false;
@@ -124,6 +117,37 @@ export default function LunaHubModal({ onClose }: { onClose: () => void }) {
       setMicOn(false);
     }
   };
+
+  const handleTalk = () => {
+    const SpeechRecognitionCtor =
+      typeof window !== 'undefined'
+        ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+        : null;
+    if (!SpeechRecognitionCtor) {
+      // No speech recognition in this browser — keep the plain toggle behavior.
+      setMicOn(!micOn);
+      return;
+    }
+    if (listening) {
+      try { recognitionRef.current?.stop(); } catch { /* already stopped */ }
+      return;
+    }
+    startListening();
+  };
+
+  // Quick-talk mode (the "Talk to Luna" button): one tap straight in,
+  // skipping the menu. Luna introduces herself out loud once and the mic
+  // starts listening right away where speech recognition is available.
+  // Guarded to fire once; any failure falls back silently to the normal
+  // panel. This only opens the line on Luna — live replies still come
+  // through the bridge, as the note under the conversation says.
+  useEffect(() => {
+    if (!quickTalk || quickTalkStartedRef.current) return;
+    quickTalkStartedRef.current = true;
+    speak('Hi, this is Luna.', 'Luna');
+    startListening();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quickTalk]);
 
   const renderConversation = (size: 'sm' | 'lg') => {
     const lg = size === 'lg';
@@ -183,6 +207,16 @@ export default function LunaHubModal({ onClose }: { onClose: () => void }) {
         </div>
         </div>
         <div className="px-6 py-5">
+          {quickTalk && (
+            <div className="flex items-center gap-2 rounded-xl bg-sky-500/10 border border-sky-500/30 px-3.5 py-2.5 mb-4">
+              <Phone className="h-4 w-4 shrink-0 text-sky-300" />
+              <span className="text-sm font-bold text-sky-100">Live line to Luna — through Rex</span>
+              <span className="ml-auto flex items-center gap-1.5 text-xs text-slate-300">
+                <span className={`h-2 w-2 rounded-full ${listening ? 'bg-green-400 animate-pulse' : 'bg-slate-500'}`} />
+                {listening ? 'Listening…' : 'Mic ready'}
+              </span>
+            </div>
+          )}
           <p className="text-sm text-slate-400 mb-4">Everybody reads. Nobody rewrites another&apos;s notes.</p>
           {expanded ? (
 <div className="space-y-4">
