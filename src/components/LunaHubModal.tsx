@@ -19,8 +19,129 @@ const LANE_AVATARS: Record<string, { src: string; position: string }> = {
   Gemini: { src: '/assets/luna-team-banner.webp', position: '97% 50%' },
 };
 
+type HubMessage = { speaker: string; text: string };
+
+const SEED_MESSAGES: HubMessage[] = [
+  { speaker: 'Flip', text: 'Luna, can you hear me?' },
+  { speaker: 'Luna', text: 'I hear you, Flip. The hub is open.' },
+  { speaker: 'Rex', text: "Hi, I'm Rex. I'm here to help." },
+];
+
+const SPEAKER_BUBBLES: Record<string, string> = {
+  Flip: 'bg-slate-800 text-slate-200',
+  Luna: 'bg-sky-500/15 border border-sky-500/30 text-sky-100',
+  Rex: 'bg-teal-500/15 border border-teal-500/30 text-teal-50',
+};
+
+const SPEAKER_AVATAR_ALT: Record<string, string> = {
+  Flip: 'Flip avatar',
+  Luna: 'Luna avatar',
+  Rex: 'Rex paw print',
+};
+
+// Voice profiles for tap-to-speak. Rex is shaped to sound like a young boy,
+// about eight years old (higher pitch, a touch quicker). Flip's own lines are
+// never spoken — they are his.
+const VOICE_PROFILES: Record<string, { pitch: number; rate: number }> = {
+  Rex: { pitch: 1.7, rate: 1.05 },
+  Luna: { pitch: 1.1, rate: 1.0 },
+};
+
+function speak(text: string, speaker: string) {
+  if (speaker === 'Flip') return;
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  const profile = VOICE_PROFILES[speaker] || { pitch: 1.0, rate: 1.0 };
+  try {
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    const voices = window.speechSynthesis.getVoices();
+    const voice =
+      voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('en-us')) ||
+      voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('en'));
+    if (voice) utterance.voice = voice;
+    utterance.pitch = profile.pitch;
+    utterance.rate = profile.rate;
+    window.speechSynthesis.speak(utterance);
+  } catch {
+    // Speech unavailable in this browser — the tap simply does nothing.
+  }
+}
+
 export default function LunaHubModal({ onClose }: { onClose: () => void }) {
   const overlayRef = useRef<HTMLDivElement>(null); const [micOn, setMicOn] = useState(true); const [expanded, setExpanded] = useState(false); const [listenOn, setListenOn] = useState(true);
+  const [messages, setMessages] = useState<HubMessage[]>(SEED_MESSAGES);
+  const [listening, setListening] = useState(false);
+  const recognitionRef = useRef<any>(null);
+
+  const handleTalk = () => {
+    const SpeechRecognitionCtor =
+      typeof window !== 'undefined'
+        ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+        : null;
+    if (!SpeechRecognitionCtor) {
+      // No speech recognition in this browser — keep the plain toggle behavior.
+      setMicOn(!micOn);
+      return;
+    }
+    if (listening) {
+      try { recognitionRef.current?.stop(); } catch { /* already stopped */ }
+      return;
+    }
+    const recognition = new SpeechRecognitionCtor();
+    recognition.lang = 'en-US';
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+    recognition.onresult = (event: any) => {
+      const transcript = event?.results?.[0]?.[0]?.transcript;
+      if (transcript) {
+        setMessages((prev) => [...prev, { speaker: 'Flip', text: transcript }]);
+      }
+    };
+    recognition.onerror = () => { setListening(false); setMicOn(false); };
+    recognition.onend = () => { setListening(false); setMicOn(false); };
+    recognitionRef.current = recognition;
+    setListening(true);
+    setMicOn(true);
+    try {
+      recognition.start();
+    } catch {
+      setListening(false);
+      setMicOn(false);
+    }
+  };
+
+  const renderConversation = (size: 'sm' | 'lg') => {
+    const lg = size === 'lg';
+    const avatarSize = lg ? 'h-12 w-12 text-base' : 'h-9 w-9 text-sm';
+    const bubblePad = lg ? 'px-4 py-3 text-base' : 'px-3.5 py-2.5 text-sm';
+    return (
+      <ul className="space-y-3">
+        {messages.map((msg, i) => {
+          const lane = LUNA_LANES.find((l) => l.name === msg.speaker);
+          const avatar = LANE_AVATARS[msg.speaker];
+          const speakable = msg.speaker !== 'Flip';
+          return (
+            <li key={i} className="flex items-start gap-3">
+              <span className={`relative flex ${avatarSize} shrink-0 items-center justify-center rounded-full border font-bold ${lane ? lane.badge : 'bg-slate-700 text-white border-slate-500'} ${msg.speaker === 'Luna' ? 'badge-active' : ''}`}>
+                {lane ? lane.initial : msg.speaker.charAt(0)}
+                {avatar && (<img src={avatar.src} alt={SPEAKER_AVATAR_ALT[msg.speaker] || `${msg.speaker} avatar`} onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: avatar.position }} className={`absolute inset-0 ${lg ? 'h-12 w-12' : 'h-9 w-9'} rounded-full object-cover`} />)}
+                {msg.speaker === 'Luna' && <Moon className={`absolute -bottom-1 -right-1 ${lg ? 'h-4 w-4' : 'h-3.5 w-3.5'} rounded-full bg-blue-900 text-sky-300 border border-sky-300/60`} />}
+              </span>
+              <button
+                type="button"
+                onClick={() => speak(msg.text, msg.speaker)}
+                title={speakable ? `Tap to hear ${msg.speaker} speak` : undefined}
+                className={`rounded-2xl rounded-tl-sm ${bubblePad} text-left ${SPEAKER_BUBBLES[msg.speaker] || 'bg-slate-800 text-slate-200'} ${speakable ? 'cursor-pointer' : 'cursor-default'}`}
+              >
+                {msg.text}
+                {speakable && <Volume2 className={`${lg ? 'h-4 w-4' : 'h-3.5 w-3.5'} ml-2 inline opacity-60`} />}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    );
+  };
 
   return (
     <div
@@ -37,7 +158,7 @@ export default function LunaHubModal({ onClose }: { onClose: () => void }) {
             <h2 className="text-lg font-bold text-white">Luna Hub</h2>
           </div>
           <div className="flex items-center gap-1.5">
-          <button onClick={() => setMicOn(!micOn)} aria-label={micOn ? 'Mute microphone' : 'Talk'} title="Talk" className={`p-1.5 rounded-lg transition-colors ${micOn ? 'text-green-400 bg-green-500/20' : 'text-red-400 bg-red-500/10'}`}><Mic className="w-4 h-4" /></button>
+          <button onClick={handleTalk} aria-label={micOn ? 'Mute microphone' : 'Talk'} title="Talk" className={`p-1.5 rounded-lg transition-colors ${micOn ? 'text-green-400 bg-green-500/20' : 'text-red-400 bg-red-500/10'}`}><Mic className="w-4 h-4" /></button>
           <button onClick={() => setListenOn(!listenOn)} aria-label={listenOn ? 'Stop listening' : 'Listen'} title="Listen" className={`p-1.5 rounded-lg transition-colors ${listenOn ? 'text-green-400 bg-green-500/20' : 'text-red-400 bg-red-500/10'}`}><Volume2 className="w-4 h-4" /></button>
           <button onClick={() => setExpanded(!expanded)} aria-label={expanded ? 'Exit fullscreen' : 'Expand'} title="Expand" className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">{expanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}</button>
           <button onClick={onClose} aria-label="Close Luna Hub" title="Close" className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">
@@ -66,12 +187,8 @@ export default function LunaHubModal({ onClose }: { onClose: () => void }) {
 </div>
 <div className="border-t border-slate-800 pt-4">
 <h3 className="text-base font-bold text-white mb-3">Conversation</h3>
-<ul className="space-y-3">
-<li className="flex items-start gap-3"><span className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full border bg-zinc-700 text-white border-zinc-400 text-base font-bold">F<img src="/assets/flip-profile.jpg" alt="Flip avatar" onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: '50% 20%' }} className="absolute inset-0 h-12 w-12 rounded-full object-cover" /></span><div className="rounded-2xl rounded-tl-sm bg-slate-800 px-4 py-3 text-base text-slate-200">Luna, can you hear me?</div></li>
-<li className="flex items-start gap-3"><span className="badge-active relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full border bg-blue-900 text-sky-200 border-sky-300/60 text-base font-bold">L<img src="/assets/luna-team-banner.webp" alt="Luna avatar" onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: '65% 50%' }} className="absolute inset-0 h-12 w-12 rounded-full object-cover" /><Moon className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-blue-900 text-sky-300 border border-sky-300/60" /></span><div className="rounded-2xl rounded-tl-sm bg-sky-500/15 border border-sky-500/30 px-4 py-3 text-base text-sky-100">I hear you, Flip. The hub is open.</div></li>
-<li className="flex items-start gap-3"><span className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full border bg-teal-700 text-teal-100 border-teal-300/60 text-base font-bold">R<img src="/assets/rex-paw.svg" alt="Rex paw print" onError={(e) => { e.currentTarget.style.display = 'none'; }} className="absolute inset-0 h-12 w-12 rounded-full object-cover" /></span><div className="rounded-2xl rounded-tl-sm bg-teal-500/15 border border-teal-500/30 px-4 py-3 text-base text-teal-50">Hi, I&apos;m Rex. I&apos;m here to help.</div></li>
-</ul>
-<p className="mt-3 text-xs text-slate-500">Sample exchange. Live voice is not wired up yet. When it is, Rex will speak in a young boy&apos;s voice, about eight years old.</p>
+{renderConversation('lg')}
+<p className="mt-3 text-xs text-slate-500">Tap any message to hear it spoken. Rex speaks in a young boy&apos;s voice, about eight years old. Live replies from Luna come through the bridge — that&apos;s the next layer.</p>
 </div>
 </div>
 ) : (
@@ -91,12 +208,8 @@ export default function LunaHubModal({ onClose }: { onClose: () => void }) {
           </ul>
           <div className="mt-5 border-t border-slate-800 pt-4">
 <h3 className="text-sm font-bold text-white mb-3">Conversation</h3>
-<ul className="space-y-3">
-<li className="flex items-start gap-3"><span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border bg-zinc-700 text-white border-zinc-400 text-sm font-bold">F<img src="/assets/flip-profile.jpg" alt="Flip avatar" onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: '50% 20%' }} className="absolute inset-0 h-9 w-9 rounded-full object-cover" /></span><div className="rounded-2xl rounded-tl-sm bg-slate-800 px-3.5 py-2.5 text-sm text-slate-200">Luna, can you hear me?</div></li>
-<li className="flex items-start gap-3"><span className="badge-active relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border bg-blue-900 text-sky-200 border-sky-300/60 text-sm font-bold">L<img src="/assets/luna-team-banner.webp" alt="Luna avatar" onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: '65% 50%' }} className="absolute inset-0 h-9 w-9 rounded-full object-cover" /><Moon className="absolute -bottom-1 -right-1 h-3.5 w-3.5 rounded-full bg-blue-900 text-sky-300 border border-sky-300/60" /></span><div className="rounded-2xl rounded-tl-sm bg-sky-500/15 border border-sky-500/30 px-3.5 py-2.5 text-sm text-sky-100">I hear you, Flip. The hub is open.</div></li>
-<li className="flex items-start gap-3"><span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border bg-teal-700 text-teal-100 border-teal-300/60 text-sm font-bold">R<img src="/assets/rex-paw.svg" alt="Rex paw print" onError={(e) => { e.currentTarget.style.display = 'none'; }} className="absolute inset-0 h-9 w-9 rounded-full object-cover" /></span><div className="rounded-2xl rounded-tl-sm bg-teal-500/15 border border-teal-500/30 px-3.5 py-2.5 text-sm text-teal-50">Hi, I&apos;m Rex. I&apos;m here to help.</div></li>
-</ul>
-<p className="mt-3 text-xs text-slate-500">Sample exchange. Live voice is not wired up yet. When it is, Rex will speak in a young boy&apos;s voice, about eight years old.</p>
+{renderConversation('sm')}
+<p className="mt-3 text-xs text-slate-500">Tap any message to hear it spoken. Rex speaks in a young boy&apos;s voice, about eight years old. Live replies from Luna come through the bridge — that&apos;s the next layer.</p>
 </div>
 <p className="mt-4 text-xs text-slate-500">Static lane list. No live data yet.</p>
 </>)}
