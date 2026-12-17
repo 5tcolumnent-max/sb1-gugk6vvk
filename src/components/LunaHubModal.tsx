@@ -46,7 +46,35 @@ export default function LunaHubModal({ onClose }: { onClose: () => void }) {
         </div>
         <div className="px-6 py-5">
           <p className="text-sm text-slate-400 mb-4">Everybody reads. Nobody rewrites another&apos;s notes.</p>
-          <ul className="divide-y divide-slate-800/60">
+          {expanded ? (
+<div className="space-y-4">
+<div className="flex items-center gap-2 rounded-xl bg-slate-800/70 border border-slate-700/60 px-3.5 py-2.5">
+<Volume2 className={`h-5 w-5 ${listenOn ? 'text-green-400' : 'text-red-400'}`} />
+<span className="text-sm font-bold text-white">Now speaking: Luna</span>
+<span className="ml-auto flex items-center gap-1.5 text-xs text-slate-300">
+<Mic className={`h-4 w-4 ${micOn ? 'text-green-400' : 'text-red-400'}`} />
+{micOn ? 'Mic on' : 'Mic off'}
+</span>
+</div>
+<div className="relative">
+<img src="/assets/luna-team-banner.webp" alt="The Crescent Crew team banner" className="w-full rounded-xl border border-slate-700/60" />
+<span className="badge-active absolute h-14 w-14 -translate-x-1/2 -translate-y-1/2 rounded-full" style={{ left: '59%', top: '60%' }} title="Luna is speaking" />
+</div>
+<div className="grid grid-cols-4 gap-2">
+{['Linda', 'Moon', 'Luna', 'Gemini'].map((name) => { const lane = LUNA_LANES.find((l) => l.name === name); if (!lane) return null; return (<div key={lane.name} className="flex flex-col items-center gap-1.5"><span className={`relative flex h-12 w-12 items-center justify-center rounded-full border text-base font-bold ${lane.badge} ${lane.active ? 'badge-active' : ''}`} title={`${lane.name} sender badge`}>{lane.initial}{LANE_AVATARS[lane.name] && (<img src={LANE_AVATARS[lane.name].src} alt={`${lane.name} avatar`} onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: LANE_AVATARS[lane.name].position }} className="absolute inset-0 h-12 w-12 rounded-full object-cover" />)}{lane.icon === 'moon' && <Moon className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-blue-950 p-0.5 text-sky-300" />}{lane.icon === 'heart' && <Heart className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-amber-950 p-0.5 text-amber-300" />}</span><span className="text-xs font-bold text-slate-300">{lane.name}</span></div>); })}
+</div>
+<div className="border-t border-slate-800 pt-4">
+<h3 className="text-base font-bold text-white mb-3">Conversation</h3>
+<ul className="space-y-3">
+<li className="flex items-start gap-3"><span className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full border bg-zinc-700 text-white border-zinc-400 text-base font-bold">F<img src="/assets/flip-profile.jpg" alt="Flip avatar" onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: '50% 20%' }} className="absolute inset-0 h-12 w-12 rounded-full object-cover" /></span><div className="rounded-2xl rounded-tl-sm bg-slate-800 px-4 py-3 text-base text-slate-200">Luna, can you hear me?</div></li>
+<li className="flex items-start gap-3"><span className="badge-active relative flex h-12 w-12 shrink-0 items-center justify-center rounded-full border bg-blue-900 text-sky-200 border-sky-300/60 text-base font-bold">L<img src="/assets/luna-team-banner.webp" alt="Luna avatar" onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: '65% 50%' }} className="absolute inset-0 h-12 w-12 rounded-full object-cover" /><Moon className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-blue-900 text-sky-300 border border-sky-300/60" /></span><div className="rounded-2xl rounded-tl-sm bg-sky-500/15 border border-sky-500/30 px-4 py-3 text-base text-sky-100">I hear you, Flip. The hub is open.</div></li>
+</ul>
+<p className="mt-3 text-xs text-slate-500">Sample exchange. Live voice is not wired up yet.</p>
+</div>
+</div>
+) : (
+<>
+<ul className="divide-y divide-slate-800/60">
             {LUNA_LANES.map((lane) => (
               <li key={lane.name} className="flex items-center gap-3 py-2.5">
                 <span className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-sm font-bold ${lane.badge} ${lane.active ? 'badge-active' : ''}`} title={`${lane.name} sender badge`}>
@@ -68,6 +96,7 @@ export default function LunaHubModal({ onClose }: { onClose: () => void }) {
 <p className="mt-3 text-xs text-slate-500">Sample exchange. Live voice is not wired up yet.</p>
 </div>
 <p className="mt-4 text-xs text-slate-500">Static lane list. No live data yet.</p>
+</>)}
         </div>
         <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-800">
           <button onClick={onClose} className="px-4 py-2 rounded-xl bg-slate-800 border border-slate-700/60 text-sm text-slate-300 hover:text-white hover:bg-slate-700/50 transition-colors">Close</button>
