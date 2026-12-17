@@ -284,8 +284,8 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm"
       onClick={(e) => { if (e.target === overlayRef.current) onClose(); }}
     >
-      <div className={`relative w-full ${expanded ? 'max-w-3xl' : 'max-w-lg'} mx-4 bg-slate-900 border border-sky-700/50 rounded-2xl shadow-2xl`}>
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800">
+      <div className={`relative flex flex-col max-h-[92dvh] w-full ${expanded ? 'max-w-3xl' : 'max-w-lg'} mx-4 bg-slate-900 border border-sky-700/50 rounded-2xl shadow-2xl`}>
+        <div className="flex flex-none items-center justify-between px-6 py-4 border-b border-slate-800">
           <div className="flex items-center gap-3">
             <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-sky-500/10 border border-sky-500/30">
               <Moon className="w-4 h-4 text-sky-400" />
@@ -301,7 +301,7 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
           </button>
         </div>
         </div>
-        <div className="px-6 py-5">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-6 py-5">
           {quickTalk && (
             <div className="flex items-center gap-2 rounded-xl bg-sky-500/10 border border-sky-500/30 px-3.5 py-2.5 mb-4">
               <Phone className="h-4 w-4 shrink-0 text-sky-300" />
