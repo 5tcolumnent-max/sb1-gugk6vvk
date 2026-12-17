@@ -1,3 +1,8 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Luna Hub sender badge: bright red glowing ring marking the sender of the currently displayed message. */
+.badge-active {
+  box-shadow: 0 0 0 2px #ef4444, 0 0 12px 3px rgba(239, 68, 68, 0.75), 0 0 24px 6px rgba(239, 68, 68, 0.35);
+}
