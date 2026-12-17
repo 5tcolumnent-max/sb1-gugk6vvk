@@ -22,7 +22,7 @@ import {
   Type,
   FileText,
   Paperclip,
-  Trash2,
+  Trash2, Moon, Phone,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/authContext';
@@ -31,7 +31,7 @@ import ForensicLayer from './ForensicLayer';
 import RoboticsDashboard from './RoboticsDashboard';
 import SafetyScanner from './SafetyScanner';
 import AuditLog from './AuditLog';
-import ThreatAlertBanner from './ThreatAlertBanner';
+import ThreatAlertBanner from './ThreatAlertBanner';import LunaHubModal from './LunaHubModal';
 
 type SectionId = 'dashboard' | 'forensic_ai' | 'robotics' | 'safety_scanner' | 'audit_log';
 
@@ -485,10 +485,11 @@ function EvidenceModal({ onClose, userId }: { onClose: () => void; userId: strin
   );
 }
 
+function LunaHubButton({ onOpen }: { onOpen: () => void }) { return (<button onClick={onOpen} aria-label="Luna" title="Luna" className="relative flex items-center justify-center w-9 h-9 rounded-xl bg-slate-800 border border-slate-700/60 text-slate-300 hover:text-white hover:bg-slate-700/50 transition-all"><Phone className="w-4 h-4" /><span className="absolute -right-1 -top-1 flex items-center justify-center w-4 h-4 rounded-full bg-slate-900 border border-slate-600"><Moon className="w-2.5 h-2.5 text-amber-300" /></span></button>); }
 export default function SovereignShell() {
   const { session, signOut } = useAuth();
   const [activeSection, setActiveSection] = useState<SectionId>('dashboard');
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(false); const [lunaHubOpen, setLunaHubOpen] = useState(false);
   const [evidenceModalOpen, setEvidenceModalOpen] = useState(() => {
     return new URLSearchParams(window.location.search).get('action') === 'open-411';
   });
@@ -623,7 +624,8 @@ export default function SovereignShell() {
             >
               <FileWarning className="w-3 h-3" />
               4:11
-            </button>
+        </button>
+        <LunaHubButton onOpen={() => setLunaHubOpen(true)} />
           </div>
         </header>
 
@@ -648,7 +650,8 @@ export default function SovereignShell() {
                 >
                   <FileWarning className="w-3.5 h-3.5" />
                   4:11 Input
-                </button>
+            </button>
+            <LunaHubButton onOpen={() => setLunaHubOpen(true)} />
               </div>
             </div>
           </header>
@@ -670,16 +673,17 @@ export default function SovereignShell() {
         <main className={`flex-1 overflow-y-auto pb-16 md:pb-0 ${activeSection === 'dashboard' ? '' : 'p-4 md:p-6'}`}>
           {activeSection === 'dashboard' && (
             <div className="relative">
-              <div className="absolute top-4 right-4 md:right-6 z-30">
+              <div className="absolute top-4 right-4 md:right-6 z-30 flex items-center gap-2">
                 <button
                   onClick={() => setEvidenceModalOpen(true)}
                   className="hidden md:flex items-center gap-2 px-4 py-2 rounded-xl bg-red-700 border border-red-600 text-white text-xs font-bold hover:bg-red-600 active:scale-95 transition-all shadow-lg shadow-red-950/50"
                 >
                   <FileWarning className="w-3.5 h-3.5" />
                   4:11 Input
-                </button>
+          </button>
+          <LunaHubButton onOpen={() => setLunaHubOpen(true)} />
               </div>
-              <Dashboard />
+              <Dashboard onOpenLunaHub={() => setLunaHubOpen(true)} />
             </div>
           )}
           {activeSection === 'forensic_ai' && <ForensicLayer />}
@@ -729,6 +733,7 @@ export default function SovereignShell() {
           onClose={handleCloseModal}
         />
       )}
+      {lunaHubOpen && <LunaHubModal onClose={() => setLunaHubOpen(false)} />}
     </div>
   );
 }
