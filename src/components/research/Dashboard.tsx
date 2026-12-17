@@ -16,7 +16,7 @@ import {
   HardDrive,
   Crosshair,
   Siren,
-  ScanLine,
+  ScanLine, Heart, Moon, Phone, Sparkles,
 } from 'lucide-react';
 import { useAuth } from '../../lib/authContext';
 import {
@@ -59,7 +59,7 @@ const TABS: { id: TabId; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'vulnerabilities', label: 'Vulnerabilities', icon: ScanLine },
 ];
 
-function StatCard({
+const LUNA_TEAM_BADGES = [   { name: 'Linda', initial: 'L', badge: 'bg-amber-500 text-amber-950 border-amber-300', icon: 'heart', active: false },   { name: 'Moon', initial: 'M', badge: 'bg-slate-200 text-slate-800 border-slate-300', icon: null, active: false },   { name: 'Luna', initial: 'L', badge: 'bg-blue-900 text-sky-200 border-sky-300/60', icon: 'moon', active: true },   { name: 'Gemini', initial: 'G', badge: 'bg-gradient-to-br from-violet-600 to-blue-500 text-white border-violet-300/60', icon: 'sparkle', active: false }, ];  function LunaTeamBanner({ onOpenLunaHub }: { onOpenLunaHub?: () => void }) {   return (     <section className="bg-slate-800/20 border border-slate-700/40 rounded-xl p-5">       <div className="relative overflow-hidden rounded-xl">         <img src="/assets/luna-team-banner.webp" alt="The Crescent Crew: Linda, Moon, Luna and Gemini" className="w-full object-cover" />         <button onClick={onOpenLunaHub} aria-label="Luna" title="Luna" className="absolute top-3 left-3 flex items-center justify-center w-9 h-9 rounded-xl bg-slate-900/80 backdrop-blur border border-slate-600/70 text-slate-200 hover:text-white hover:bg-slate-800 transition-all">           <Phone className="w-4 h-4" />           <span className="absolute -right-1 -top-1 flex items-center justify-center w-4 h-4 rounded-full bg-slate-900 border border-slate-600">             <Moon className="w-2.5 h-2.5 text-amber-300" />           </span>         </button>       </div>       <div className="grid grid-cols-4 gap-2 mt-4">         {LUNA_TEAM_BADGES.map((person) => (           <div key={person.name} className="flex flex-col items-center gap-1.5">             <span className={`rounded-full p-1 ${person.active ? 'badge-active' : 'ring-2 ring-slate-700/80'}`}>               <span className={`relative flex h-9 w-9 items-center justify-center rounded-full border text-sm font-bold ${person.badge}`} title={`${person.name} sender badge`}>                 {person.initial}                 {person.icon === 'moon' && <Moon className="absolute -bottom-1 -right-1 h-3.5 w-3.5 rounded-full bg-blue-950 p-0.5 text-sky-300" />}                 {person.icon === 'heart' && <Heart className="absolute -bottom-1 -right-1 h-3.5 w-3.5 rounded-full bg-amber-950 p-0.5 text-amber-300" />}                 {person.icon === 'sparkle' && <Sparkles className="absolute -bottom-1 -right-1 h-3.5 w-3.5 rounded-full bg-violet-950 p-0.5 text-violet-300" />}               </span>             </span>             <span className="text-xs font-medium text-slate-400">{person.name}</span>           </div>         ))}       </div>     </section>   ); }  function StatCard({
   label,
   value,
   sub,
@@ -96,12 +96,14 @@ function OverviewTab({
   readings,
   budgetItems,
   onNavigate,
+  onOpenLunaHub,
 }: {
   milestones: GrantMilestone[];
   documents: ComplianceDocument[];
   readings: InfrastructureReading[];
   budgetItems: BudgetItem[];
   onNavigate: (tab: TabId) => void;
+  onOpenLunaHub?: () => void;
 }) {
   const metrics = calculateComplianceMetrics(milestones, documents);
   const riskProfile = aggregateRiskProfile(readings);
@@ -314,14 +316,15 @@ function OverviewTab({
           <div className="mt-3 flex items-center gap-2 text-xs text-red-400">
             <AlertCircle className="w-3.5 h-3.5" />
             <span>{metrics.overdueMilestones} milestone{metrics.overdueMilestones > 1 ? 's' : ''} past due — immediate attention required.</span>
-          </div>
-        )}
+        </div>
+      )}
       </div>
+      <LunaTeamBanner onOpenLunaHub={onOpenLunaHub} />
     </div>
   );
 }
 
-export default function Dashboard() {
+export default function Dashboard({ onOpenLunaHub }: { onOpenLunaHub?: () => void }) {
   const { session, signOut } = useAuth();
   const [activeTab, setActiveTab] = useState<TabId>('overview');
   const [milestones, setMilestones] = useState<GrantMilestone[]>([]);
@@ -453,6 +456,7 @@ export default function Dashboard() {
                 readings={readings}
                 budgetItems={budgetItems}
                 onNavigate={setActiveTab}
+            onOpenLunaHub={onOpenLunaHub}
               />
             )}
             {activeTab === 'milestones' && (
