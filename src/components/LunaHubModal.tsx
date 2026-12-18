@@ -20,7 +20,7 @@ const LANE_AVATARS: Record<string, { src: string; position: string }> = {
   Gemini: { src: '/assets/luna-team-banner.webp', position: '97% 50%' },
 };
 
-type HubMessage = { speaker: string; text: string; to?: string };
+type HubMessage = { speaker: string; text: string; to?: string; id?: string };
 
 // ── Luna Hub live wiring (Phase 1, Dec 17, 2026) ─────────────────────────
 // The conversation travels through the Luna Bridge: every message is a row
@@ -49,8 +49,8 @@ function hubLaneFromTitle(title: string): string {
 
 function hubRowToMessage(row: HubRow): HubMessage {
   const lane = hubLaneFromTitle(row.title);
-  if (row.author === 'flip') return { speaker: 'Flip', text: row.body, to: lane };
-  return { speaker: lane, text: row.body };
+  if (row.author === 'flip') return { speaker: 'Flip', text: row.body, to: lane, id: row.id };
+  return { speaker: lane, text: row.body, id: row.id };
 }
 
 async function fetchHubMessages(): Promise<HubMessage[] | null> {
@@ -103,12 +103,39 @@ const VOICE_PROFILES: Record<string, { pitch: number; rate: number }> = {
   Linda: { pitch: 1.15, rate: 0.95 },
 };
 
-function speak(text: string, speaker: string) {
-  if (speaker === 'Flip') return;
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+// ── Luna Hub live wiring (Phase 2, Dec 17, 2026) ─────────────────────────
+// Phase 1 (above) carried the words both ways as text. Phase 2 closes the
+// last leg Flip asked for: when a reply lands in the bridge while this
+// panel is open, the panel now SPEAKS it on arrival — in that lane's own
+// voice profile — whenever the Listen toggle is on. The Listen toggle
+// therefore controls something real for the first time: on = replies are
+// spoken as they arrive; off = replies arrive as text only (tap-to-speak
+// still works either way). Flip's own lines are never spoken, and the
+// history already on the table when the panel opens is never read aloud —
+// only messages that arrive after the panel opens are spoken. Phase 2
+// also adds a typed line under the conversation (same postHubMessage path
+// as the mic), so Flip can still reach Luna when the microphone can't.
+// speak() gains two optional behaviors for the arrival queue only:
+// `queue` leaves any in-flight speech alone instead of cancelling it, and
+// `onEnd` fires when the utterance finishes so the next arrival can speak.
+// Every existing caller (tap-to-speak, spoken intros) uses the defaults
+// and behaves exactly as before.
+function speak(
+  text: string,
+  speaker: string,
+  opts?: { queue?: boolean; onEnd?: () => void },
+) {
+  if (speaker === 'Flip') {
+    opts?.onEnd?.();
+    return;
+  }
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    opts?.onEnd?.();
+    return;
+  }
   const profile = VOICE_PROFILES[speaker] || { pitch: 1.0, rate: 1.0 };
   try {
-    window.speechSynthesis.cancel();
+    if (!opts?.queue) window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     const voices = window.speechSynthesis.getVoices();
     const voice =
@@ -117,9 +144,14 @@ function speak(text: string, speaker: string) {
     if (voice) utterance.voice = voice;
     utterance.pitch = profile.pitch;
     utterance.rate = profile.rate;
+    if (opts?.onEnd) {
+      utterance.onend = () => opts.onEnd?.();
+      utterance.onerror = () => opts.onEnd?.();
+    }
     window.speechSynthesis.speak(utterance);
   } catch {
     // Speech unavailable in this browser — the tap simply does nothing.
+    opts?.onEnd?.();
   }
 }
 
@@ -141,6 +173,49 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
   // until the bridge copy shows up, so his words never vanish on a hiccup.
   const pendingRef = useRef<HubMessage[]>([]);
 
+  // ── Phase 2: speak-on-arrival ──────────────────────────────────────────
+  // seenIdsRef holds the bridge row ids this panel has already accounted
+  // for. It starts null: the first successful load is the baseline (the
+  // history already on the table) and is never spoken. Every later poll,
+  // any row whose id is new AND whose speaker is not Flip is a fresh
+  // arrival — queued to be spoken in its own lane's voice when Listen is
+  // on. listenOnRef mirrors the toggle so the polling closure always reads
+  // the current value.
+  const seenIdsRef = useRef<Set<string> | null>(null);
+  const listenOnRef = useRef(listenOn);
+  useEffect(() => { listenOnRef.current = listenOn; }, [listenOn]);
+  // Arrivals speak one at a time, in the order they landed. speak() with
+  // `queue` does not cancel the line ahead of it; each utterance's end
+  // starts the next. A tap-to-speak or a lane intro cancels as before and
+  // simply cuts the queue short — the words stay on screen either way.
+  const speakQueueRef = useRef<HubMessage[]>([]);
+  const speakActiveRef = useRef(false);
+  const drainSpeakQueue = () => {
+    const next = speakQueueRef.current.shift();
+    if (!next) {
+      speakActiveRef.current = false;
+      return;
+    }
+    speakActiveRef.current = true;
+    speak(next.text, next.speaker, { queue: true, onEnd: drainSpeakQueue });
+  };
+  const queueArrivalSpeech = (fresh: HubMessage[]) => {
+    if (!fresh.length) return;
+    speakQueueRef.current = [...speakQueueRef.current, ...fresh];
+    // Safety net: if a tap-to-speak or a lane intro cancelled the queue's
+    // current line, that utterance's end event may never fire — if nothing
+    // is actually speaking or queued in the browser, restart the drain
+    // instead of stalling for the rest of the session.
+    const synth =
+      typeof window !== 'undefined' && 'speechSynthesis' in window
+        ? window.speechSynthesis
+        : undefined;
+    if (!speakActiveRef.current || (synth && !synth.speaking && !synth.pending)) {
+      speakActiveRef.current = false;
+      drainSpeakQueue();
+    }
+  };
+
   // Live conversation: load the bridge history when the panel opens and
   // keep polling while it stays open, so Luna's replies land here on their
   // own without Flip having to reopen anything.
@@ -149,12 +224,27 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
     const load = async () => {
       const rows = await fetchHubMessages();
       if (cancelled || !rows) return;
+      // Phase 2 arrival detection (see above): baseline first, then speak
+      // only what is genuinely new, and only when Listen is on.
+      if (seenIdsRef.current === null) {
+        seenIdsRef.current = new Set(
+          rows.map((m) => m.id).filter((id): id is string => !!id),
+        );
+      } else {
+        const seen = seenIdsRef.current;
+        const fresh = rows.filter(
+          (m) => m.id && !seen.has(m.id) && m.speaker !== 'Flip',
+        );
+        rows.forEach((m) => { if (m.id) seen.add(m.id); });
+        if (fresh.length && listenOnRef.current) queueArrivalSpeech(fresh);
+      }
       const pending = pendingRef.current;
       setMessages(pending.length ? [...rows, ...pending] : rows);
     };
     load();
     const timer = window.setInterval(load, 5000);
     return () => { cancelled = true; window.clearInterval(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const quickTalkStartedRef = useRef(false);
   // Who Flip is talking to. Tapping a face (lane row or banner badge) selects
@@ -168,6 +258,26 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
     if (name === selected) return;
     setSelected(name);
     speak(`Hi, this is ${name}.`, name);
+  };
+
+  // Phase 2 typed line: the same road the mic takes (pending render now,
+  // postHubMessage to the bridge, refetch to agree with the table), for
+  // when Flip would rather type — or the microphone can't hear him. The
+  // line goes to whoever is selected, exactly like a spoken line.
+  const [draft, setDraft] = useState('');
+  const sendTypedLine = () => {
+    const text = draft.trim();
+    if (!text) return;
+    setDraft('');
+    const msg: HubMessage = { speaker: 'Flip', text, to: selected };
+    pendingRef.current = [...pendingRef.current, msg];
+    setMessages((prev) => [...prev, msg]);
+    void postHubMessage(selected, text).then(async (ok) => {
+      if (!ok) return;
+      pendingRef.current = pendingRef.current.filter((m) => m !== msg);
+      const rows = await fetchHubMessages();
+      if (rows) setMessages(rows);
+    });
   };
 
   const startListening = () => {
@@ -333,7 +443,7 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
 <div className="border-t border-slate-800 pt-4">
 <h3 className="text-base font-bold text-white mb-3">Conversation</h3>
 {renderConversation('lg')}
-<p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked, through the bridge to Luna — and her replies land back here on their own.</p>
+<p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked, through the bridge to Luna — and her replies land back here on their own, spoken out loud when Listen is on.</p>
 </div>
 </div>
 ) : (
@@ -355,13 +465,28 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
 <h3 className="text-sm font-bold text-white mb-3">Conversation</h3>
 <p className="mb-3 text-xs text-slate-400">Talking to: <span className="font-bold text-sky-300">{selected}</span> — tap a face to switch.</p>
 {renderConversation('sm')}
-<p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked, through the bridge to Luna — and her replies land back here on their own.</p>
+<p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked, through the bridge to Luna — and her replies land back here on their own, spoken out loud when Listen is on.</p>
 </div>
 <p className="mt-4 text-xs text-slate-500">The lane list is fixed. The conversation is live through the bridge.</p>
 </>)}
         </div>
-        <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-800">
-          <button onClick={onClose} className="px-4 py-2 rounded-xl bg-slate-800 border border-slate-700/60 text-sm text-slate-300 hover:text-white hover:bg-slate-700/50 transition-colors">Close</button>
+        <div className="flex flex-col gap-3 px-6 py-4 border-t border-slate-800">
+          <form
+            onSubmit={(e) => { e.preventDefault(); sendTypedLine(); }}
+            className="flex items-center gap-2"
+          >
+            <input
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder={`Type to ${selected}…`}
+              aria-label={`Type a message to ${selected}`}
+              className="flex-1 min-w-0 rounded-xl bg-slate-800 border border-slate-700/60 px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500/50"
+            />
+            <button type="submit" className="px-4 py-2 rounded-xl bg-sky-600/80 border border-sky-500/40 text-sm font-bold text-white hover:bg-sky-600 transition-colors">Send</button>
+          </form>
+          <div className="flex justify-end gap-2">
+            <button onClick={onClose} className="px-4 py-2 rounded-xl bg-slate-800 border border-slate-700/60 text-sm text-slate-300 hover:text-white hover:bg-slate-700/50 transition-colors">Close</button>
+          </div>
         </div>
       </div>
     </div>
