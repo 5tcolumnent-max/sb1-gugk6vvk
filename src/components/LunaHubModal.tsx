@@ -165,6 +165,10 @@ function speak(
       utterance.onend = () => opts.onEnd?.();
       utterance.onerror = () => opts.onEnd?.();
     }
+    // Phase 3: Android Chrome can leave the speech queue paused/jammed —
+    // an utterance sits pending and never starts. resume() is the cheap
+    // unstick; it is a no-op when the queue is healthy.
+    window.speechSynthesis.resume();
     window.speechSynthesis.speak(utterance);
   } catch {
     // Speech unavailable in this browser — the tap simply does nothing.
@@ -204,6 +208,22 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
   const seenIdsRef = useRef<Set<string> | null>(null);
   const listenOnRef = useRef(listenOn);
   useEffect(() => { listenOnRef.current = listenOn; }, [listenOn]);
+  // ── Phase 3: speech-queue unstick ────────────────────────────────────
+  // Android Chrome can leave speechSynthesis paused with an utterance
+  // stuck pending: it never starts, its onEnd never fires, and every
+  // queued arrival waits behind it in silence (tap-to-speak still works
+  // because that path cancels first, which clears the jam). resume() is
+  // the cheap unstick — a no-op on a healthy queue. The effect below runs
+  // once when the panel mounts (listenOn starts true) and again every
+  // time Listen is switched on.
+  const resumeSpeech = () => {
+    try {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.resume();
+      }
+    } catch { /* speech unavailable — nothing to unstick */ }
+  };
+  useEffect(() => { if (listenOn) resumeSpeech(); }, [listenOn]);
   // ── Banner group chat: who is speaking right now ─────────────────────
   // activeSpeaker is set from the utterance's real start event and
   // cleared on its end/error — it drives the emblem lights in the group
@@ -237,17 +257,70 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
   // simply cuts the queue short — the words stay on screen either way.
   const speakQueueRef = useRef<HubMessage[]>([]);
   const speakActiveRef = useRef(false);
+  // Phase 3 watchdog: if the utterance the drain just started never
+  // finishes — its onEnd never fires — the whole queue stalls behind it
+  // for the rest of the session. Each started utterance gets a token and
+  // a 5-second timer. When the timer fires and the token is still current
+  // (no onEnd yet) AND the browser is not actually speaking, the queue is
+  // jammed: the token is invalidated first (so the cancelled utterance's
+  // late onEnd cannot drain a second time), the browser queue is
+  // cancelled clear, and the drain moves on to the next arrival. A line
+  // that IS still speaking is healthy, however long it runs — the timer
+  // simply re-arms and checks again, so a healthy utterance is never cut.
+  const speakWatchdogRef = useRef<number | null>(null);
+  const speakTokenRef = useRef(0);
+  const clearSpeakWatchdog = () => {
+    if (speakWatchdogRef.current !== null) {
+      window.clearTimeout(speakWatchdogRef.current);
+      speakWatchdogRef.current = null;
+    }
+  };
+  const armSpeakWatchdog = (token: number) => {
+    clearSpeakWatchdog();
+    speakWatchdogRef.current = window.setTimeout(() => {
+      speakWatchdogRef.current = null;
+      if (token !== speakTokenRef.current) return; // the line ended normally
+      const synth =
+        typeof window !== 'undefined' && 'speechSynthesis' in window
+          ? window.speechSynthesis
+          : undefined;
+      if (!synth) return;
+      if (synth.speaking) {
+        // A healthy long line is still talking — never cut it; check again.
+        armSpeakWatchdog(token);
+        return;
+      }
+      speakTokenRef.current += 1;
+      try { synth.cancel(); } catch { /* queue already clear */ }
+      speakActiveRef.current = false;
+      drainSpeakQueue();
+    }, 5000);
+  };
   const drainSpeakQueue = () => {
     const next = speakQueueRef.current.shift();
     if (!next) {
       speakActiveRef.current = false;
+      clearSpeakWatchdog();
       return;
     }
     speakActiveRef.current = true;
-    speakTracked(next.text, next.speaker, { queue: true, onEnd: drainSpeakQueue });
+    const token = (speakTokenRef.current += 1);
+    armSpeakWatchdog(token);
+    speakTracked(next.text, next.speaker, {
+      queue: true,
+      onEnd: () => {
+        // A stale end event from a watchdog-cancelled line must not
+        // drain again — the watchdog already moved the queue on.
+        if (token !== speakTokenRef.current) return;
+        clearSpeakWatchdog();
+        drainSpeakQueue();
+      },
+    });
   };
   const queueArrivalSpeech = (fresh: HubMessage[]) => {
     if (!fresh.length) return;
+    // Phase 3: unstick the browser queue before draining into it.
+    resumeSpeech();
     speakQueueRef.current = [...speakQueueRef.current, ...fresh];
     // Safety net: if a tap-to-speak or a lane intro cancelled the queue's
     // current line, that utterance's end event may never fire — if nothing
