@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Heart, Maximize2, Mic, Minimize2, Moon, Phone, Volume2, X } from 'lucide-react';
+import { ArrowLeft, Heart, Maximize2, Mic, Minimize2, Moon, Phone, Volume2, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 const LUNA_LANES = [
@@ -103,6 +103,22 @@ const VOICE_PROFILES: Record<string, { pitch: number; rate: number }> = {
   Linda: { pitch: 1.15, rate: 0.95 },
 };
 
+// ── Banner group chat emblem overlays (Dec 18, 2026) ────────────────────
+// Flip's design: tapping the Crescent Crew banner opens the voice group
+// chat — the banner itself, artwork untouched, with a soft glow + ring
+// overlaid on each figure's chest emblem. The light follows whoever is
+// actually speaking (see speakTracked in the component). Positions are
+// percentages over the banner image container, centered on each figure's
+// chest emblem: Linda's golden heart, Moon's crescent, Luna's large
+// crescent, Gemini's star. Flip and Rex have no figure in the picture —
+// they get corner emblem badges instead (rendered in the group view).
+const BANNER_EMBLEMS: Record<string, { left: string; top: string; glow: string; ring: string; size: number; ringSize: number }> = {
+  Linda: { left: '24%', top: '63%', glow: 'rgba(251, 191, 36, 0.55)', ring: 'border-amber-300', size: 76, ringSize: 42 },
+  Moon: { left: '40%', top: '60%', glow: 'rgba(226, 232, 240, 0.50)', ring: 'border-slate-200', size: 72, ringSize: 40 },
+  Luna: { left: '59%', top: '54%', glow: 'rgba(56, 189, 248, 0.55)', ring: 'border-sky-300', size: 92, ringSize: 52 },
+  Gemini: { left: '71%', top: '62%', glow: 'rgba(167, 139, 250, 0.55)', ring: 'border-violet-300', size: 72, ringSize: 40 },
+};
+
 // ── Luna Hub live wiring (Phase 2, Dec 17, 2026) ─────────────────────────
 // Phase 1 (above) carried the words both ways as text. Phase 2 closes the
 // last leg Flip asked for: when a reply lands in the bridge while this
@@ -123,7 +139,7 @@ const VOICE_PROFILES: Record<string, { pitch: number; rate: number }> = {
 function speak(
   text: string,
   speaker: string,
-  opts?: { queue?: boolean; onEnd?: () => void },
+  opts?: { queue?: boolean; onStart?: () => void; onEnd?: () => void },
 ) {
   if (speaker === 'Flip') {
     opts?.onEnd?.();
@@ -144,7 +160,8 @@ function speak(
     if (voice) utterance.voice = voice;
     utterance.pitch = profile.pitch;
     utterance.rate = profile.rate;
-    if (opts?.onEnd) {
+    if (opts?.onStart || opts?.onEnd) {
+      utterance.onstart = () => opts.onStart?.();
       utterance.onend = () => opts.onEnd?.();
       utterance.onerror = () => opts.onEnd?.();
     }
@@ -165,6 +182,9 @@ function rexMicEnabled(): boolean {
 
 export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: () => void; quickTalk?: boolean }) {
   const overlayRef = useRef<HTMLDivElement>(null); const [micOn, setMicOn] = useState(true); const [expanded, setExpanded] = useState(false); const [listenOn, setListenOn] = useState(true);
+  // Banner group chat: true while the voice group room (the banner view)
+  // is open instead of the normal panel body.
+  const [groupOpen, setGroupOpen] = useState(false);
   const [messages, setMessages] = useState<HubMessage[]>([]);
   const [listening, setListening] = useState(false);
   const recognitionRef = useRef<any>(null);
@@ -184,6 +204,33 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
   const seenIdsRef = useRef<Set<string> | null>(null);
   const listenOnRef = useRef(listenOn);
   useEffect(() => { listenOnRef.current = listenOn; }, [listenOn]);
+  // ── Banner group chat: who is speaking right now ─────────────────────
+  // activeSpeaker is set from the utterance's real start event and
+  // cleared on its end/error — it drives the emblem lights in the group
+  // view (and nowhere else; nothing is simulated). Every speak() call
+  // inside this panel goes through speakTracked so tap-to-speak, lane
+  // intros, quick-talk and the speak-on-arrival queue all light the same
+  // way. An interrupting (non-queued) line first clears the light, since
+  // speak() cancels whatever was speaking; if that line then fails to
+  // start, its onEnd leaves the light off rather than stuck. Flip is
+  // never tracked here — speak() never speaks him, and his own speaking
+  // light is the mic's `listening` state on his corner badge.
+  const [activeSpeaker, setActiveSpeaker] = useState<string | null>(null);
+  const speakTracked = (
+    text: string,
+    speaker: string,
+    opts?: { queue?: boolean; onEnd?: () => void },
+  ) => {
+    if (!opts?.queue) setActiveSpeaker(null);
+    speak(text, speaker, {
+      queue: opts?.queue,
+      onStart: () => { if (speaker !== 'Flip') setActiveSpeaker(speaker); },
+      onEnd: () => {
+        setActiveSpeaker((cur) => (cur === speaker ? null : cur));
+        opts?.onEnd?.();
+      },
+    });
+  };
   // Arrivals speak one at a time, in the order they landed. speak() with
   // `queue` does not cancel the line ahead of it; each utterance's end
   // starts the next. A tap-to-speak or a lane intro cancels as before and
@@ -197,7 +244,7 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
       return;
     }
     speakActiveRef.current = true;
-    speak(next.text, next.speaker, { queue: true, onEnd: drainSpeakQueue });
+    speakTracked(next.text, next.speaker, { queue: true, onEnd: drainSpeakQueue });
   };
   const queueArrivalSpeech = (fresh: HubMessage[]) => {
     if (!fresh.length) return;
@@ -257,7 +304,7 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
   const selectPerson = (name: string) => {
     if (name === selected) return;
     setSelected(name);
-    speak(`Hi, this is ${name}.`, name);
+    speakTracked(`Hi, this is ${name}.`, name);
   };
 
   // Phase 2 typed line: the same road the mic takes (pending render now,
@@ -349,7 +396,7 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
   useEffect(() => {
     if (!quickTalk || quickTalkStartedRef.current) return;
     quickTalkStartedRef.current = true;
-    speak('Hi, this is Luna.', 'Luna');
+    speakTracked('Hi, this is Luna.', 'Luna');
     startListening();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quickTalk]);
@@ -373,7 +420,7 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
               </span>
               <button
                 type="button"
-                onClick={() => speak(msg.text, msg.speaker)}
+                onClick={() => speakTracked(msg.text, msg.speaker)}
                 title={speakable ? `Tap to hear ${msg.speaker} speak` : undefined}
                 className={`rounded-2xl rounded-tl-sm ${bubblePad} text-left ${SPEAKER_BUBBLES[msg.speaker] || 'bg-slate-800 text-slate-200'} ${speakable ? 'cursor-pointer' : 'cursor-default'}`}
               >
@@ -385,6 +432,75 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
           );
         })}
       </ul>
+    );
+  };
+
+  // ── Banner group chat view (Dec 18, 2026) ────────────────────────────
+  // The voice room: the Crescent Crew banner full-width, artwork
+  // untouched, overlay lights only. Each figure's chest emblem glows
+  // while that person is actually speaking (activeSpeaker, tracked from
+  // real utterance start/end in speakTracked); the others dim. Flip and
+  // Rex have no figure in the picture, so they are corner emblem badges
+  // at the top — Flip top-left, Rex top-right (Flip's pick of corners was
+  // not specified; this pairing is noted in BUILD-NOTES). Flip's badge
+  // lights while his mic is live (the recognition `listening` state —
+  // the real signal that he is speaking); Rex's paw lights while a Rex
+  // line is being spoken. Both badges are always shown while the room is
+  // open: presence first, light when speaking. Voice only in here — no
+  // message list, no text input; texting stays on the hub page. The Talk
+  // and Listen controls below are the same state and handlers as the
+  // main panel header, so the room runs on the same bridge wiring.
+  const renderGroupView = () => {
+    const flipLit = listening;
+    const rexLit = activeSpeaker === 'Rex';
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center gap-2">
+          <button onClick={() => setGroupOpen(false)} aria-label="Back to Luna Hub" title="Back" className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 border border-slate-700/60 text-sm text-slate-300 hover:text-white hover:bg-slate-700/50 transition-colors"><ArrowLeft className="w-4 h-4" />Back</button>
+          <span className="text-sm font-bold text-white">Group chat — the whole crew</span>
+          <span className="ml-auto text-xs text-slate-400">Voice only</span>
+        </div>
+        <div className="relative">
+          <img src="/assets/luna-team-banner.webp" alt="The Crescent Crew team banner" className="w-full rounded-xl border border-slate-700/60" />
+          {Object.keys(BANNER_EMBLEMS).map((name) => {
+            const emblem = BANNER_EMBLEMS[name];
+            const lit = activeSpeaker === name;
+            const dimmed = activeSpeaker !== null && !lit;
+            return (
+              <span key={name} className="pointer-events-none absolute flex items-center justify-center" style={{ left: emblem.left, top: emblem.top, width: emblem.size, height: emblem.size, transform: 'translate(-50%, -50%)' }} title={`${name} emblem`}>
+                <span className="absolute inset-0 rounded-full transition-opacity duration-300" style={{ background: `radial-gradient(circle, ${emblem.glow} 0%, rgba(0,0,0,0) 70%)`, opacity: lit ? 1 : dimmed ? 0.08 : 0.3 }} />
+                <span className={`relative rounded-full border-2 ${emblem.ring} transition-all duration-300`} style={{ width: emblem.ringSize, height: emblem.ringSize, opacity: lit ? 1 : dimmed ? 0.15 : 0.4, boxShadow: lit ? `0 0 16px 2px ${emblem.glow}` : 'none' }} />
+              </span>
+            );
+          })}
+          <div className="absolute left-3 top-3 flex flex-col items-center gap-1">
+            <span className="relative flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border-2 transition-all duration-300" style={{ borderColor: flipLit ? '#6ee7b7' : 'rgba(113, 113, 122, 0.8)', boxShadow: flipLit ? '0 0 18px 3px rgba(52, 211, 153, 0.65)' : 'none', opacity: flipLit ? 1 : 0.85 }} title="Flip — present">
+              <img src="/assets/flip-profile.jpg" alt="Flip" onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: '50% 20%' }} className="absolute inset-0 h-11 w-11 rounded-full object-cover" />
+            </span>
+            <span className="rounded-full bg-slate-950/70 px-2 py-0.5 text-[10px] font-bold text-white">Flip</span>
+          </div>
+          <div className="absolute right-3 top-3 flex flex-col items-center gap-1">
+            <span className="relative flex h-11 w-11 items-center justify-center rounded-full border-2 bg-teal-950/80 transition-all duration-300" style={{ borderColor: rexLit ? '#5eead4' : 'rgba(45, 212, 191, 0.45)', boxShadow: rexLit ? '0 0 18px 3px rgba(45, 212, 191, 0.65)' : 'none', opacity: rexLit ? 1 : 0.85 }} title="Rex — present">
+              <img src="/assets/rex-paw.svg" alt="Rex paw print" className="h-6 w-6" />
+            </span>
+            <span className="rounded-full bg-slate-950/70 px-2 py-0.5 text-[10px] font-bold text-white">Rex</span>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 rounded-xl bg-slate-800/70 border border-slate-700/60 px-3.5 py-2.5">
+          <Volume2 className={`h-5 w-5 ${listenOn ? 'text-green-400' : 'text-red-400'}`} />
+          <span className="text-sm font-bold text-white">{activeSpeaker ? `${activeSpeaker} is speaking…` : flipLit ? 'You are speaking…' : 'The room is quiet'}</span>
+          <span className="ml-auto flex items-center gap-1.5 text-xs text-slate-300">
+            <Mic className={`h-4 w-4 ${micOn ? 'text-green-400' : 'text-red-400'}`} />
+            {micOn ? 'Mic on' : 'Mic off'}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button onClick={handleTalk} aria-label={micOn ? 'Mute microphone' : 'Talk'} title="Talk" className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-sm font-bold transition-colors ${micOn ? 'text-green-300 bg-green-500/15 border-green-500/40' : 'text-red-300 bg-red-500/10 border-red-500/40'}`}><Mic className="w-4 h-4" />Talk</button>
+          <button onClick={() => setListenOn(!listenOn)} aria-label={listenOn ? 'Stop listening' : 'Listen'} title="Listen" className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-sm font-bold transition-colors ${listenOn ? 'text-green-300 bg-green-500/15 border-green-500/40' : 'text-red-300 bg-red-500/10 border-red-500/40'}`}><Volume2 className="w-4 h-4" />Listen</button>
+          <button onClick={() => setGroupOpen(false)} className="ml-auto px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700/60 text-sm text-slate-300 hover:text-white hover:bg-slate-700/50 transition-colors">Back to hub</button>
+        </div>
+        <p className="text-xs text-slate-500">Voice only in here — like a conference call with the whole crew. Whoever is speaking, their emblem lights up. Texting stays on the hub page, same as always.</p>
+      </div>
     );
   };
 
@@ -412,6 +528,7 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
         </div>
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-6 py-5">
+          {groupOpen ? renderGroupView() : (<>
           {quickTalk && (
             <div className="flex items-center gap-2 rounded-xl bg-sky-500/10 border border-sky-500/30 px-3.5 py-2.5 mb-4">
               <Phone className="h-4 w-4 shrink-0 text-sky-300" />
@@ -433,7 +550,7 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
 {micOn ? 'Mic on' : 'Mic off'}
 </span>
 </div>
-<div className="relative">
+<div className="relative cursor-pointer" onClick={() => setGroupOpen(true)} title="Tap to open the group chat">
 <img src="/assets/luna-team-banner.webp" alt="The Crescent Crew team banner" className="w-full rounded-xl border border-slate-700/60" />
 <span className="badge-active absolute h-14 w-14 -translate-x-1/2 -translate-y-1/2 rounded-full" style={{ left: '59%', top: '60%' }} title="Luna is speaking" />
 </div>
@@ -448,6 +565,10 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
 </div>
 ) : (
 <>
+<div className="relative mb-4 cursor-pointer" onClick={() => setGroupOpen(true)} title="Tap to open the group chat">
+<img src="/assets/luna-team-banner.webp" alt="The Crescent Crew team banner" className="w-full rounded-xl border border-slate-700/60" />
+<span className="absolute bottom-2 right-2 rounded-full bg-slate-950/70 border border-sky-500/40 px-2.5 py-1 text-[11px] font-bold text-sky-200">Tap for group chat</span>
+</div>
 <ul className="divide-y divide-slate-800/60">
             {LUNA_LANES.map((lane) => (
               <li key={lane.name} onClick={() => selectPerson(lane.name)} title={`Tap to talk to ${lane.name}`} className="flex cursor-pointer items-center gap-3 py-2.5">
@@ -469,8 +590,10 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
 </div>
 <p className="mt-4 text-xs text-slate-500">The lane list is fixed. The conversation is live through the bridge.</p>
 </>)}
+          </>)}
         </div>
         <div className="flex flex-col gap-3 px-6 py-4 border-t border-slate-800">
+          {!groupOpen && (
           <form
             onSubmit={(e) => { e.preventDefault(); sendTypedLine(); }}
             className="flex items-center gap-2"
@@ -484,7 +607,11 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
             />
             <button type="submit" className="px-4 py-2 rounded-xl bg-sky-600/80 border border-sky-500/40 text-sm font-bold text-white hover:bg-sky-600 transition-colors">Send</button>
           </form>
-          <div className="flex justify-end gap-2">
+          )}
+          <div className={`flex gap-2 ${groupOpen ? 'justify-between' : 'justify-end'}`}>
+            {groupOpen && (
+              <button onClick={() => setGroupOpen(false)} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 border border-slate-700/60 text-sm text-slate-300 hover:text-white hover:bg-slate-700/50 transition-colors"><ArrowLeft className="w-4 h-4" />Back to hub</button>
+            )}
             <button onClick={onClose} className="px-4 py-2 rounded-xl bg-slate-800 border border-slate-700/60 text-sm text-slate-300 hover:text-white hover:bg-slate-700/50 transition-colors">Close</button>
           </div>
         </div>
