@@ -136,6 +136,39 @@ const BANNER_EMBLEMS: Record<string, { left: string; top: string; glow: string; 
 // `onEnd` fires when the utterance finishes so the next arrival can speak.
 // Every existing caller (tap-to-speak, spoken intros) uses the defaults
 // and behaves exactly as before.
+// Split a line into sentence-sized chunks (max ~180 chars each). Android's
+// speech engine silently stalls or drops long single utterances — the
+// Phase 3 resume() unstick cannot save a line the engine refuses to start,
+// which is what killed the crew's voices on Dec 18: short lines played,
+// long reports never did. Chunks are packed from whole sentences; a
+// sentence longer than the cap is split at word boundaries.
+function chunkText(text: string): string[] {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  const sentences = clean.match(/[^.!?]+[.!?]+["']?|[^.!?]+$/g) || [clean];
+  const chunks: string[] = [];
+  let current = '';
+  const pushCurrent = () => {
+    if (current.trim()) chunks.push(current.trim());
+    current = '';
+  };
+  for (const rawSentence of sentences) {
+    let sentence = rawSentence.trim();
+    while (sentence.length > 180) {
+      const cut = sentence.lastIndexOf(' ', 180);
+      const splitAt = cut > 60 ? cut : 180;
+      if (current) pushCurrent();
+      chunks.push(sentence.slice(0, splitAt).trim());
+      sentence = sentence.slice(splitAt).trim();
+    }
+    if (!sentence) continue;
+    if (current && current.length + 1 + sentence.length > 180) pushCurrent();
+    current = current ? `${current} ${sentence}` : sentence;
+  }
+  pushCurrent();
+  return chunks.length ? chunks : [clean];
+}
+
 function speak(
   text: string,
   speaker: string,
@@ -152,24 +185,45 @@ function speak(
   const profile = VOICE_PROFILES[speaker] || { pitch: 1.0, rate: 1.0 };
   try {
     if (!opts?.queue) window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
     const voices = window.speechSynthesis.getVoices();
     const voice =
       voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('en-us')) ||
       voices.find((v) => v.lang && v.lang.toLowerCase().startsWith('en'));
-    if (voice) utterance.voice = voice;
-    utterance.pitch = profile.pitch;
-    utterance.rate = profile.rate;
-    if (opts?.onStart || opts?.onEnd) {
-      utterance.onstart = () => opts.onStart?.();
-      utterance.onend = () => opts.onEnd?.();
-      utterance.onerror = () => opts.onEnd?.();
-    }
     // Phase 3: Android Chrome can leave the speech queue paused/jammed —
     // an utterance sits pending and never starts. resume() is the cheap
     // unstick; it is a no-op when the queue is healthy.
     window.speechSynthesis.resume();
-    window.speechSynthesis.speak(utterance);
+    // Phase 4 (Dec 18): speak the line as a chain of short chunks (see
+    // chunkText) so no single utterance is long enough for the Android
+    // engine to stall on. onStart fires on the first chunk's start and
+    // onEnd only after the final chunk, so the arrival queue and the
+    // group-room speaker lights behave exactly as the single-utterance
+    // version did.
+    const chunks = chunkText(text);
+    if (!chunks.length) {
+      opts?.onEnd?.();
+      return;
+    }
+    let index = 0;
+    const speakNext = () => {
+      if (index >= chunks.length) {
+        opts?.onEnd?.();
+        return;
+      }
+      const utterance = new SpeechSynthesisUtterance(chunks[index]);
+      const isFirst = index === 0;
+      index += 1;
+      if (voice) utterance.voice = voice;
+      utterance.pitch = profile.pitch;
+      utterance.rate = profile.rate;
+      if (isFirst && opts?.onStart) {
+        utterance.onstart = () => opts.onStart?.();
+      }
+      utterance.onend = speakNext;
+      utterance.onerror = speakNext;
+      window.speechSynthesis.speak(utterance);
+    };
+    speakNext();
   } catch {
     // Speech unavailable in this browser — the tap simply does nothing.
     opts?.onEnd?.();
