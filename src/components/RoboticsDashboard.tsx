@@ -17,6 +17,7 @@ import {
   Wind,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import PrototypeOnePanel from './PrototypeOnePanel';
 import { useAuth } from '../lib/authContext';
 
 type DroneType = 'aerial' | 'aquatic';
@@ -474,6 +475,8 @@ export default function RoboticsDashboard() {
           <DroneCard key={t.droneId} telemetry={t} onStatusChange={handleStatusChange} />
         ))}
       </div>
+
+      <PrototypeOnePanel />
     </div>
   );
 }
