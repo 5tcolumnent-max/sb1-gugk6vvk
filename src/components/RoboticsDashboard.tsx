@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import PrototypeOnePanel from './PrototypeOnePanel';
+import PowerStatePanel from './PowerStatePanel';
+import FeedVoicePanel from './FeedVoicePanel';
 import { useAuth } from '../lib/authContext';
 
 type DroneType = 'aerial' | 'aquatic';
@@ -477,6 +479,10 @@ export default function RoboticsDashboard() {
       </div>
 
       <PrototypeOnePanel />
+
+      <PowerStatePanel />
+
+      <FeedVoicePanel />
     </div>
   );
 }
