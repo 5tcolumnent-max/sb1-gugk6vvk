@@ -15,6 +15,7 @@ import {
   REGISTRY_FINGER_SPOTS,
   REGISTRY_EQUIPMENT_KINDS,
   REGISTRY_EQUIPMENT_CUSTODY,
+  REGISTRY_EQUIPMENT_RECOVERY,
   REGISTRY_ACCESS_STATES,
   REGISTRY_GROUPS,
   REGISTRY_GROUP_ORDER,
@@ -29,9 +30,19 @@ import {
   isOwnerEntry,
   validateRegistryCollection,
   type RegistryEntry,
+  type RegistryEquipmentRecoveryState,
   type RegistryFingerId,
   type RegistryGroupId,
 } from '../lib/registry';
+
+const RECOVERY_CHIP_STYLES: Record<RegistryEquipmentRecoveryState, string> = {
+  active: '',
+  deactivated: 'text-red-300 bg-red-400/10 border-red-400/30',
+  assessment_pending: 'text-amber-300 bg-amber-400/10 border-amber-400/30',
+  okay_given: 'text-sky-300 bg-sky-400/10 border-sky-400/30',
+  recovered: 'text-emerald-300 bg-emerald-400/10 border-emerald-400/30',
+  outstanding: 'text-red-300 bg-red-400/10 border-red-400/30',
+};
 
 // Prototype One — Registry (Registry ID Pad, Rex app side).
 // Brain-Start Integration Spec, Section D (Flip, Dec 23, 2026). Additive
@@ -59,6 +70,15 @@ import {
 // this panel mirrors their state. They NEVER change an ID's activation
 // state — a quarantined person's weapons can be taken away and their
 // quarantine-room door restricted while their ID stays open and active.
+//
+// DEACTIVATION FLOW (Flip, Dec 24, 2026): each face card also shows the
+// flow's state — recovery chips on issued pieces, the Rex assessment
+// notice while a deactivation awaits Rex's seizure assessment, and the
+// equipment log filed on the card (deactivation, assessment, the
+// passkey-confirmed okay with who gave it and under what authority, and
+// the recovery outcome). The okay is display here only: it records
+// through the owner's fingerprint passkey in the Rex app, never through
+// a plain click, and never through the signature pad.
 export default function RegistryPanel({
   entries,
 }: {
@@ -108,7 +128,10 @@ export default function RegistryPanel({
         Apprehended — with the owner&rsquo;s own entry apart at the top of
         All. Access toggles (equipment in hand or taken away; doors and
         areas allowed or restricted) never change an ID&rsquo;s activation
-        state.
+        state. When equipment is deactivated it files onto the card as an
+        event and flags Rex for assessment; recovery proceeds only on a
+        passkey-confirmed okay, and the outcome — recovered or
+        outstanding — is logged on the card.
       </p>
 
       {issues.length > 0 && (
@@ -291,6 +314,18 @@ function RegistryFaceCard({ entry }: { entry: RegistryEntry }) {
         </div>
       </div>
 
+      {entry.equipmentAssessmentNeeded && (
+        <div className="mt-3 bg-amber-900/20 border border-amber-700/40 rounded-lg px-3 py-2">
+          <p className="text-[11px] text-amber-300 leading-snug">
+            Rex notified — equipment assessment pending. Rex assesses
+            whether the deactivated equipment needs to be seized and asks
+            for the okay. The okay records only through a fingerprint
+            passkey in the Rex app — no fingerprint, no okay, and nothing
+            is seized or recovered without it.
+          </p>
+        </div>
+      )}
+
       <div className="mt-3 bg-white rounded-md border border-slate-700/40 px-2 py-1.5 flex items-center justify-center min-h-10">
         {entry.signatureImageRef ? (
           <img
@@ -380,9 +415,68 @@ function RegistryFaceCard({ entry }: { entry: RegistryEntry }) {
                   >
                     {REGISTRY_EQUIPMENT_CUSTODY[piece.custody].label}
                   </span>
+                  {piece.recoveryState !== 'active' && (
+                    <span
+                      className={`text-[9px] font-semibold border rounded-full px-1.5 py-px ${RECOVERY_CHIP_STYLES[piece.recoveryState]}`}
+                    >
+                      {REGISTRY_EQUIPMENT_RECOVERY[piece.recoveryState].label}
+                    </span>
+                  )}
                 </span>
               </li>
             ))}
+          </ul>
+        </div>
+      )}
+
+      {entry.equipmentEvents.length > 0 && (
+        <div className="mt-3">
+          <p className="text-[10px] text-slate-500 uppercase tracking-wider">
+            Equipment log — filed on the card
+          </p>
+          <ul className="mt-1 space-y-1">
+            {entry.equipmentEvents.map((event) => {
+              const piece = entry.issuedEquipment.find(
+                (p) => p.id === event.equipmentId,
+              );
+              const pieceLabel = piece
+                ? piece.name ||
+                  REGISTRY_EQUIPMENT_KINDS[piece.kind].label
+                : 'Equipment';
+              return (
+                <li
+                  key={event.id}
+                  className="text-[11px] text-slate-400 leading-snug"
+                >
+                  <span className="text-slate-300">
+                    {REGISTRY_EQUIPMENT_RECOVERY[event.kind].label}
+                  </span>
+                  {' — '}
+                  {pieceLabel}
+                  {event.at ? (
+                    <span className="text-slate-500">
+                      {' '}
+                      · {new Date(event.at).toLocaleDateString()}
+                    </span>
+                  ) : null}
+                  {event.kind === 'okay_given' && (
+                    <span className="text-slate-500">
+                      {' '}
+                      · by {event.givenBy || '—'}
+                      {event.authority
+                        ? ` (${event.authority === 'owner' ? 'owner' : 'assigned agent'})`
+                        : ''}
+                      {event.passkeyConfirmed
+                        ? ' · passkey confirmed'
+                        : ' · NOT passkey confirmed'}
+                    </span>
+                  )}
+                  {event.note ? (
+                    <span className="text-slate-500"> · {event.note}</span>
+                  ) : null}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

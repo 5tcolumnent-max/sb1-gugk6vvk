@@ -274,6 +274,11 @@ export interface RegistryIssuedEquipment {
   /** Custody toggle: the piece is in the person's hands, or taken away.
    *  Independent of ID activation — see the governing rule above. */
   custody: RegistryEquipmentCustody;
+  /** Deactivation/recovery state — see REGISTRY_EQUIPMENT_RECOVERY.
+   *  'active' is the resting state; deactivation starts the flow that
+   *  files an event on the card, flags Rex for assessment, and waits
+   *  for the owner's okay before any recovery. */
+  recoveryState: RegistryEquipmentRecoveryState;
   issuedAt?: string | null;
 }
 
@@ -300,6 +305,132 @@ export interface RegistryAccessPoint {
   /** Door / area name as recorded (e.g. "Quarantine room door"). */
   name: string;
   access: RegistryAccessState;
+}
+
+// Equipment deactivation flow (Flip, Dec 24, 2026, ~12:14 AM ET — data
+// model only; nothing here acts on anything). As soon as a piece of a
+// person's issued equipment is DEACTIVATED on their record — stun gun,
+// primary weapon, walkie-talkie/radio, whatever it is — three things
+// happen on the record, automatically:
+//   1. The deactivation FILES onto the person's card as an event
+//      (RegistryEquipmentEvent, in the entry's equipmentEvents log).
+//   2. Rex KNOWS: the entry's equipmentAssessmentNeeded flag goes up —
+//      the registry is Rex's, so the notification is the flag on the
+//      entry itself.
+//   3. Rex ASSESSES whether the items need to be seized — and ASKS for
+//      the okay. Flip/Luna give the okay; nothing is seized or
+//      recovered on Rex's own say-so, and nothing in this module seizes
+//      or recovers anything. On the okay, the person hands the items
+//      over, and the OUTCOME is logged on the card: recovered or
+//      outstanding.
+// The recovery states a piece moves through:
+//   active             — in service (the resting state).
+//   deactivated        — deactivated on the record; filed as an event;
+//                        the piece is taken away (custody follows).
+//   assessment_pending — Rex is assessing whether seizure is needed.
+//   okay_given         — the owner gave the okay; recovery may proceed.
+//   recovered          — outcome logged: the piece was recovered.
+//   outstanding        — outcome logged: the piece is still outstanding.
+// The physical recovery itself is the built unit's future behavior
+// (spec Section D) — this model carries the record side only. Like
+// every access toggle, this flow never touches ID activation.
+//
+// THE OKAY ITSELF (Flip, Dec 24, 2026, ~12:16 AM ET): the yes or no on
+// Rex's assessment can ONLY be recorded through the owner's fingerprint
+// passkey on his phone, in the Rex app — the app's own passkey path,
+// src/lib/passkey.ts (authenticateWithPasskey; the same Google +
+// fingerprint sign-in the app already runs on). Rex asks; the request
+// surfaces in the Rex app; only the owner's fingerprint passkey
+// answering there records the okay. No fingerprint, no okay, nothing
+// proceeds — a plain click can never set okay_given in this model: the
+// transition refuses without a passkey-confirmed RegistryOwnerOkay, and
+// validation flags any okay on record that lacks the confirmation.
+// This is NOT the signature pad: the pad is a clerical tool and never a
+// permission tool, so no okay ever comes through it. This model only
+// records and requires the confirmation — the live passkey prompt wires
+// to the app's existing passkey flow when this draft is taken up.
+export type RegistryEquipmentRecoveryState =
+  | 'active'
+  | 'deactivated'
+  | 'assessment_pending'
+  | 'okay_given'
+  | 'recovered'
+  | 'outstanding';
+
+export interface RegistryEquipmentRecoveryInfo {
+  state: RegistryEquipmentRecoveryState;
+  label: string;
+  description: string;
+}
+
+export const REGISTRY_EQUIPMENT_RECOVERY: Record<
+  RegistryEquipmentRecoveryState,
+  RegistryEquipmentRecoveryInfo
+> = {
+  active: {
+    state: 'active',
+    label: 'Active',
+    description: 'The piece is in service.',
+  },
+  deactivated: {
+    state: 'deactivated',
+    label: 'Deactivated',
+    description:
+      'Deactivated on the record — filed onto the card as an event, and Rex is notified (assessment flag up).',
+  },
+  assessment_pending: {
+    state: 'assessment_pending',
+    label: 'Assessment pending',
+    description:
+      'Rex is assessing whether this piece needs to be seized, and asks for the owner’s okay.',
+  },
+  okay_given: {
+    state: 'okay_given',
+    label: 'Okay given',
+    description:
+      'The owner gave the okay — recovery may proceed. Nothing proceeds before this.',
+  },
+  recovered: {
+    state: 'recovered',
+    label: 'Recovered',
+    description: 'Outcome logged on the card: the piece was recovered.',
+  },
+  outstanding: {
+    state: 'outstanding',
+    label: 'Outstanding',
+    description: 'Outcome logged on the card: the piece is still outstanding.',
+  },
+};
+
+// One filed event in an entry's equipment log. Every step of the
+// deactivation flow files onto the card as one of these — deactivation,
+// assessment, the okay, and the recovery outcome.
+export type RegistryEquipmentEventKind =
+  | 'deactivated'
+  | 'assessment_pending'
+  | 'okay_given'
+  | 'recovered'
+  | 'outstanding';
+
+export interface RegistryEquipmentEvent {
+  id: string;
+  /** The issued-equipment piece this event belongs to. */
+  equipmentId: string;
+  kind: RegistryEquipmentEventKind;
+  /** When it happened (ISO), when the recorder supplies it. */
+  at: string | null;
+  note: string;
+  /** okay_given events only: who gave the okay. */
+  givenBy?: string | null;
+  /** okay_given events only: the authority it was given under — the
+   *  owner, or the unit's assigned agent (authority model above). */
+  authority?: RegistryApprovalAuthority | null;
+  /** okay_given events only: the okay was answered through the owner's
+   *  fingerprint passkey in the Rex app. Without this, there is no
+   *  okay — a plain click records nothing. */
+  passkeyConfirmed?: boolean;
+  /** okay_given events only: when the passkey confirmation happened. */
+  passkeyConfirmedAt?: string | null;
 }
 
 // A photograph of something the person in question has, labeled with what
@@ -346,6 +477,13 @@ export interface RegistryEntry {
   /** Named doors/areas this person's ID can or cannot open — each one
    *  allowed or restricted. Toggling these never changes idActivation. */
   accessPoints: RegistryAccessPoint[];
+  /** The card's equipment log: every deactivation-flow step files here
+   *  as an event (deactivation, assessment, the okay, the outcome). */
+  equipmentEvents: RegistryEquipmentEvent[];
+  /** Rex notification/assessment flag: up while any piece on this entry
+   *  is deactivated or awaiting Rex's seizure assessment. The registry
+   *  is Rex's, so the flag on the entry IS the notification. */
+  equipmentAssessmentNeeded: boolean;
   /** Hired entries: the person's job or position. */
   jobTitle: string;
   /** Hired entries: the description of their duty. */
@@ -490,6 +628,169 @@ export function accessSummary(entry: RegistryEntry): RegistryAccessSummary {
   };
 }
 
+// AUTHORITY MODEL (Flip, Dec 24, 2026, ~12:17 AM ET) — governs every
+// approval in this system, this recovery okay included:
+//   - ALL action approvals in the Rex app are PASSKEY approvals —
+//     including the approve-actions for the app's simulator bots. There
+//     are no plain-click approvals anywhere in the approval model.
+//   - Hierarchy: (a) the agent ASSIGNED to a unit is the only one whose
+//     passkey controls what that unit does — the assigned agent's
+//     passkey runs their unit's actions, and no one else's passkey
+//     controls that unit; (b) the OWNER's passkey — Flip's, the
+//     Overall-clearance holder — is the only one that overrules
+//     everything, above every unit and every assigned agent.
+//   Owner override above all; assigned-agent control at the unit;
+//   nobody else's approval moves a unit.
+//   - Per-unit passkey (Flip, Dec 24, 2026): verification applies per
+//     unit for EVERY owner/agent — each unit, whether assigned to an
+//     agent or bought for personal use, has its own app passkey, and
+//     every yes/no from that unit's owner/agent requires it. Verbal
+//     approvals are NEVER valid approvals in this model — in Flip's
+//     words, anybody could fake a voice, but who could fake your
+//     fingerprints. The owner's (Flip's) passkey override covers all
+//     units — to work on any of them or overrule any of them.
+// This module records the model for the registry's approvals; it does
+// NOT rebuild the wider app's action system in this change — the
+// general rule governs all approvals when this draft is taken up.
+//
+// A passkey approval, as recorded on the card. It exists only when the
+// giver answered through their fingerprint passkey in the Rex app
+// (src/lib/passkey.ts — authenticateWithPasskey). For the recovery
+// okay, the giver is the owner, or the unit's assigned agent where the
+// design gives them unit control — with the owner's passkey as the
+// override above both. The transition to 'okay_given' requires one of
+// these with passkeyConfirmed true; there is no other way to record
+// the okay.
+export type RegistryApprovalAuthority = 'owner' | 'assigned_agent';
+
+export interface RegistryPasskeyApproval {
+  /** Who gave the approval. */
+  givenBy: string;
+  /** Under what authority: the owner (whose passkey overrules
+   *  everything), or the agent assigned to the unit. */
+  authority: RegistryApprovalAuthority;
+  /** True only when the approval was confirmed through the giver's
+   *  fingerprint passkey in the Rex app. */
+  passkeyConfirmed: boolean;
+  /** When the passkey confirmation happened (ISO). */
+  passkeyConfirmedAt: string | null;
+}
+
+export interface RegistryEquipmentTransitionOptions {
+  /** When the step happened (ISO), when the recorder supplies it. The
+   *  model never invents a timestamp. */
+  at?: string | null;
+  note?: string;
+  eventId?: string;
+  /** Required for the 'okay_given' transition, and only for it: the
+   *  passkey-confirmed approval (owner, or the unit's assigned agent,
+   *  per the authority model above). Without a confirmed approval the
+   *  transition is refused and nothing is filed. */
+  okay?: RegistryPasskeyApproval;
+}
+
+// Move one issued piece to a new recovery state, filing the step onto
+// the card as an event and keeping the entry's assessment flag true to
+// the pieces. Pure record-keeping: it returns a new entry and changes
+// nothing else — no seizure, no recovery action, and (like every access
+// toggle) no change to the ID activation state. Deactivation also takes
+// the piece away (custody follows the deactivation). Moving a piece
+// back to 'active' files no event — it is the resting state.
+export function transitionEquipmentRecovery(
+  entry: RegistryEntry,
+  equipmentId: string,
+  next: RegistryEquipmentRecoveryState,
+  options: RegistryEquipmentTransitionOptions = {},
+): RegistryEntry {
+  const piece = entry.issuedEquipment.find((p) => p.id === equipmentId);
+  if (!piece) return entry;
+  if (next === 'okay_given' && !options.okay?.passkeyConfirmed) {
+    // No fingerprint passkey confirmation, no okay: the transition does
+    // not happen and nothing is filed on the card.
+    return entry;
+  }
+  const issuedEquipment = entry.issuedEquipment.map((p) =>
+    p.id === equipmentId
+      ? {
+          ...p,
+          recoveryState: next,
+          custody:
+            next === 'deactivated'
+              ? ('taken_away' as RegistryEquipmentCustody)
+              : p.custody,
+        }
+      : p,
+  );
+  let equipmentEvents = entry.equipmentEvents;
+  if (next !== 'active') {
+    const kind: RegistryEquipmentEventKind = next;
+    equipmentEvents = [
+      ...entry.equipmentEvents,
+      {
+        id:
+          options.eventId ??
+          `${equipmentId}:${next}:${entry.equipmentEvents.length}`,
+        equipmentId,
+        kind,
+        at: options.at ?? null,
+        note: options.note ?? '',
+        ...(kind === 'okay_given'
+          ? {
+              givenBy: options.okay?.givenBy ?? null,
+              authority: options.okay?.authority ?? null,
+              passkeyConfirmed: options.okay?.passkeyConfirmed === true,
+              passkeyConfirmedAt: options.okay?.passkeyConfirmedAt ?? null,
+            }
+          : {}),
+      },
+    ];
+  }
+  return {
+    ...entry,
+    issuedEquipment,
+    equipmentEvents,
+    equipmentAssessmentNeeded: issuedEquipment.some(
+      (p) =>
+        p.recoveryState === 'deactivated' ||
+        p.recoveryState === 'assessment_pending',
+    ),
+  };
+}
+
+// The deactivation itself (Flip, Dec 24, 2026): deactivate a piece on
+// the record and everything files automatically — the piece is taken
+// away, the event lands on the card, and Rex's assessment flag goes up.
+export function deactivateEquipment(
+  entry: RegistryEntry,
+  equipmentId: string,
+  options: RegistryEquipmentTransitionOptions = {},
+): RegistryEntry {
+  return transitionEquipmentRecovery(entry, equipmentId, 'deactivated', options);
+}
+
+// Recovery proceeds ONLY on the passkey-confirmed okay — never on
+// Rex's assessment alone, and never autonomously.
+export function recoveryMayProceed(piece: RegistryIssuedEquipment): boolean {
+  return piece.recoveryState === 'okay_given';
+}
+
+// The passkey-confirmed okay on record for one piece, if there is one:
+// the latest okay_given event whose passkeyConfirmed is true. An
+// okay_given event without the confirmation is not an okay (validation
+// flags it above).
+export function passkeyOkayFor(
+  entry: RegistryEntry,
+  equipmentId: string,
+): RegistryEquipmentEvent | null {
+  const okays = entry.equipmentEvents.filter(
+    (event) =>
+      event.equipmentId === equipmentId &&
+      event.kind === 'okay_given' &&
+      event.passkeyConfirmed === true,
+  );
+  return okays.length > 0 ? okays[okays.length - 1] : null;
+}
+
 // The pairing rule: signature and fingerprint travel together, or the
 // record is incomplete. Holds for everyone — owner, hire, person in
 // question — no exceptions.
@@ -528,6 +829,46 @@ export function validateRegistryEntry(entry: RegistryEntry): string[] {
     if (!point.name.trim()) {
       issues.push(
         'An access point has no door/area name — access is recorded per named door or area.',
+      );
+    }
+  }
+  for (const piece of entry.issuedEquipment) {
+    const label =
+      piece.name || REGISTRY_EQUIPMENT_KINDS[piece.kind].label;
+    if (piece.recoveryState === 'deactivated' && piece.custody === 'in_hand') {
+      issues.push(
+        `Deactivated equipment still marked in hand (${label}) — deactivation takes the piece away.`,
+      );
+    }
+    if (
+      piece.recoveryState === 'okay_given' &&
+      !passkeyOkayFor(entry, piece.id)
+    ) {
+      issues.push(
+        `${label} is marked okay-given with no passkey-confirmed okay on record — the okay exists only through a fingerprint passkey in the Rex app.`,
+      );
+    }
+    if (
+      (piece.recoveryState === 'recovered' ||
+        piece.recoveryState === 'outstanding') &&
+      !passkeyOkayFor(entry, piece.id)
+    ) {
+      issues.push(
+        `Recovery outcome logged for ${label} without a passkey-confirmed okay on record — recovery proceeds only on that okay, never on Rex’s assessment alone.`,
+      );
+    }
+  }
+  for (const event of entry.equipmentEvents) {
+    if (event.kind === 'okay_given' && event.passkeyConfirmed !== true) {
+      issues.push(
+        'An okay is on record without fingerprint passkey confirmation — no fingerprint, no okay: approvals in this system are passkey approvals only.',
+      );
+    }
+  }
+  for (const event of entry.equipmentEvents) {
+    if (!entry.issuedEquipment.some((piece) => piece.id === event.equipmentId)) {
+      issues.push(
+        'An equipment event names a piece that is not on this entry’s issued-equipment register.',
       );
     }
   }
