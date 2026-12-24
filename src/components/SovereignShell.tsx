@@ -22,6 +22,7 @@ import {
   Type,
   FileText,
   Paperclip,
+  Users,
   Trash2, Moon, Phone, Mic, MicOff,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -29,11 +30,12 @@ import { useAuth } from '../lib/authContext';
 import Dashboard from './research/Dashboard';
 import ForensicLayer from './ForensicLayer';
 import RoboticsDashboard from './RoboticsDashboard';
+import RegistryPanel from './RegistryPanel';
 import SafetyScanner from './SafetyScanner';
 import AuditLog from './AuditLog';
 import ThreatAlertBanner from './ThreatAlertBanner';import LunaHubModal from './LunaHubModal';
 
-type SectionId = 'dashboard' | 'forensic_ai' | 'robotics' | 'safety_scanner' | 'audit_log';
+type SectionId = 'dashboard' | 'forensic_ai' | 'robotics' | 'human_resources' | 'safety_scanner' | 'audit_log';
 
 interface NavItem {
   id: SectionId;
@@ -66,6 +68,13 @@ const NAV_ITEMS: NavItem[] = [
     accent: 'cyan',
   },
   {
+    id: 'human_resources',
+    label: 'Human Resource Department',
+    icon: Users,
+    sublabel: 'Registry · Face Cards · Clearance',
+    accent: 'rose',
+  },
+  {
     id: 'safety_scanner',
     label: 'Safety Scanner',
     icon: Microscope,
@@ -85,6 +94,7 @@ const ACCENT_ACTIVE: Record<string, string> = {
   sky: 'bg-sky-900/40 border-sky-700/50 text-sky-300',
   violet: 'bg-violet-900/30 border-violet-700/40 text-violet-300',
   cyan: 'bg-cyan-900/30 border-cyan-700/40 text-cyan-300',
+  rose: 'bg-rose-900/20 border-rose-700/30 text-rose-300',
   orange: 'bg-orange-900/20 border-orange-700/30 text-orange-300',
   emerald: 'bg-emerald-900/20 border-emerald-700/30 text-emerald-300',
 };
@@ -93,6 +103,7 @@ const ACCENT_INDICATOR: Record<string, string> = {
   sky: 'bg-sky-400',
   violet: 'bg-violet-400',
   cyan: 'bg-cyan-400',
+  rose: 'bg-rose-400',
   orange: 'bg-orange-400',
   emerald: 'bg-emerald-400',
 };
@@ -101,6 +112,7 @@ const ACCENT_ICON: Record<string, string> = {
   sky: 'text-sky-400',
   violet: 'text-violet-400',
   cyan: 'text-cyan-400',
+  rose: 'text-rose-400',
   orange: 'text-orange-400',
   emerald: 'text-emerald-400',
 };
@@ -109,6 +121,7 @@ const SECTION_HEADERS: Record<SectionId, { title: string; sub: string }> = {
   dashboard: { title: 'Research Administration', sub: 'DOE Genesis Mission Phase I — Grants.gov compliance portal' },
   forensic_ai: { title: 'Forensic AI', sub: 'Video feed analysis with Visual Speech Recognition (VSR) and Sign Language Recognition (SLR)' },
   robotics: { title: 'Mechanical / Robotics', sub: 'Real-time telemetry — aerial and aquatic drone fleet — LiDAR / sonar spatial mapping' },
+  human_resources: { title: 'Human Resource Department', sub: 'Personnel registry — Registry ID Pad face cards, clearance levels and issued equipment' },
   safety_scanner: { title: 'Safety Scanner', sub: 'Micro-imagery pathogen detection — bacterial morphology analysis — BSL hazard classification' },
   audit_log: { title: 'Audit Log', sub: 'Federal-nexus activity documentation — all module events logged for transparency and compliance' },
 };
@@ -856,6 +869,7 @@ export default function SovereignShell() {
           )}
           {activeSection === 'forensic_ai' && <ForensicLayer />}
           {activeSection === 'robotics' && <RoboticsDashboard />}
+          {activeSection === 'human_resources' && <RegistryPanel />}
           {activeSection === 'safety_scanner' && <SafetyScanner />}
           {activeSection === 'audit_log' && <AuditLog />}
         </main>
