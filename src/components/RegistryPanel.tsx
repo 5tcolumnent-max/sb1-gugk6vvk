@@ -10,6 +10,7 @@ import {
   REGISTRY_CLEARANCES,
   REGISTRY_CLEARANCE_ORDER,
   REGISTRY_FINGER_SPOTS,
+  REGISTRY_ID_ACTIVATION,
   REGISTRY_STATUSES,
   REGISTRY_STATUS_REASONS,
   countFilledFingerSpots,
@@ -70,7 +71,8 @@ export default function RegistryPanel({
         Simulation — no registry data connected to the app yet. Records
         belong to the person in question, never the handler. This lane never
         signs anyone in and can never power or unlock Rex; activation stays
-        the owner&rsquo;s fingerprint on the body.
+        the owner&rsquo;s fingerprint on the body. ID activation is modeled
+        here only — the physical chip read/write awaits reader hardware.
       </p>
 
       {issues.length > 0 && (
@@ -103,6 +105,13 @@ export default function RegistryPanel({
 function RegistryFaceCard({ entry }: { entry: RegistryEntry }) {
   const status = REGISTRY_STATUSES[entry.status];
   const clearance = REGISTRY_CLEARANCES[entry.clearance];
+  const idActivation = REGISTRY_ID_ACTIVATION[entry.idActivation];
+  const idChipStyles = {
+    active:
+      'text-emerald-300 bg-emerald-400/10 border-emerald-400/30',
+    inactive: 'text-amber-300 bg-amber-400/10 border-amber-400/30',
+    not_issued: 'text-slate-300 bg-slate-400/10 border-slate-400/30',
+  }[entry.idActivation];
   const filled = countFilledFingerSpots(entry);
   const paired = hasSignatureFingerprintPair(entry);
   const spotById = new Map<RegistryFingerId, string | null>(
@@ -142,7 +151,17 @@ function RegistryFaceCard({ entry }: { entry: RegistryEntry }) {
                 Filed{entry.filedAt ? ` ${new Date(entry.filedAt).toLocaleDateString()}` : ''}
               </span>
             )}
+            <span
+              className={`text-[10px] font-semibold border rounded-full px-2 py-0.5 ${idChipStyles}`}
+            >
+              {idActivation.label}
+            </span>
           </div>
+          {entry.idActivation !== 'active' && (
+            <p className="text-[10px] text-slate-500 leading-snug mt-1">
+              {idActivation.description}
+            </p>
+          )}
           {entry.status === 'hired' && entry.jobTitle && (
             <p className="text-[11px] text-slate-300 mt-1.5 flex items-center gap-1">
               <Briefcase className="w-3 h-3 text-slate-500 shrink-0" />

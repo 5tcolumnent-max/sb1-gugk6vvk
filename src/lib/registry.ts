@@ -177,6 +177,52 @@ export const REGISTRY_CLEARANCE_ORDER: RegistryClearance[] = [
   'overall',
 ];
 
+// ID activation (Flip, Dec 24, 2026): the person's face-card record goes
+// onto an ID — a chip card carrying the record, encrypted to their
+// profile. THE RULE: an ID is INVALID until the owner scans it on the pad
+// and activates it himself. Activation is an owner-only action. States:
+//   not_issued — no ID has been issued for this entry yet.
+//   inactive   — an ID has been issued but not activated; it is not valid.
+//   active     — the owner scanned the ID on the pad and activated it.
+// This step models the state and the rule only: the physical chip
+// read/write awaits reader hardware (NFC/chip reader, future lab
+// hardware). Nothing here performs or fakes a chip scan.
+export type RegistryIdActivation = 'not_issued' | 'inactive' | 'active';
+
+export interface RegistryIdActivationInfo {
+  state: RegistryIdActivation;
+  label: string;
+  description: string;
+}
+
+export const REGISTRY_ID_ACTIVATION: Record<
+  RegistryIdActivation,
+  RegistryIdActivationInfo
+> = {
+  not_issued: {
+    state: 'not_issued',
+    label: 'ID not issued',
+    description: 'No ID chip card has been issued for this entry yet.',
+  },
+  inactive: {
+    state: 'inactive',
+    label: 'ID inactive',
+    description:
+      'An ID has been issued but is NOT valid — it becomes valid only when the owner scans it on the pad and activates it himself.',
+  },
+  active: {
+    state: 'active',
+    label: 'ID active',
+    description:
+      'The owner scanned this ID on the pad and activated it himself. Only an active ID is valid.',
+  },
+};
+
+// An issued ID defaults to inactive; before issue it is not_issued. There
+// is no path here for anyone but the owner to activate an ID, and no
+// activation happens implicitly — issuing an ID never activates it.
+export const DEFAULT_ID_ACTIVATION: RegistryIdActivation = 'inactive';
+
 // A photograph of something the person in question has, labeled with what
 // it is and what the person claims it is. The camera records only what it
 // can see; a chip or magnetic stripe needs reader hardware, not a camera.
@@ -207,6 +253,11 @@ export interface RegistryEntry {
   /** Set only for contained / quarantined entries. */
   statusReason: RegistryStatusReason | null;
   clearance: RegistryClearance;
+  /** ID chip-card activation state — see REGISTRY_ID_ACTIVATION. An ID is
+   *  invalid until the owner scans it on the pad and activates it himself. */
+  idActivation: RegistryIdActivation;
+  /** When the owner activated the ID, once active. */
+  idActivatedAt?: string | null;
   /** Hired entries: the person's job or position. */
   jobTitle: string;
   /** Hired entries: the description of their duty. */
@@ -237,6 +288,11 @@ export function entryHasAnyFingerprint(entry: RegistryEntry): boolean {
     entry.legacyFingerprintImageRef != null ||
     entry.legacyRegistrationImageRef != null
   );
+}
+
+// Only an active ID is valid. Inactive and not-issued IDs open nothing.
+export function isIdValid(entry: RegistryEntry): boolean {
+  return entry.idActivation === 'active';
 }
 
 // The pairing rule: signature and fingerprint travel together, or the
