@@ -231,6 +231,13 @@ export const DEFAULT_ID_ACTIVATION: RegistryIdActivation = 'inactive';
 // identifying numbers are on it. Issued to the person; owned by the
 // corporation; on the record.
 //
+// ASSIGNED UNIT (Flip, Dec 24, 2026, ~1:26 AM ET): a person's assigned
+// UNIT is part of their equipment register too — the unit itself is
+// registered on their record carrying the unit's serial number, like
+// any issued piece (kind 'unit' above). The same serial-required
+// validation covers it for assigned (non-carry) entries; the owner's
+// level-four carry entries stay the exception, below.
+//
 // THE LEVEL FOUR EXCEPTION (Flip, Dec 24, 2026, ~12:23 AM ET) — the
 // owner's card only: Flip is the founder and the primary investigator,
 // so he can pick up ANY taser, any primary weapon, any handcuffs, any
@@ -264,6 +271,7 @@ export type RegistryEquipmentKind =
   | 'primary_weapon'
   | 'handcuffs'
   | 'radio'
+  | 'unit'
   | 'other';
 
 export const REGISTRY_EQUIPMENT_KINDS: Record<
@@ -274,6 +282,7 @@ export const REGISTRY_EQUIPMENT_KINDS: Record<
   primary_weapon: { kind: 'primary_weapon', label: 'Primary weapon' },
   handcuffs: { kind: 'handcuffs', label: 'Handcuffs' },
   radio: { kind: 'radio', label: 'Radio' },
+  unit: { kind: 'unit', label: 'Unit' },
   other: { kind: 'other', label: 'Other equipment' },
 };
 
@@ -743,6 +752,15 @@ export function accessSummary(entry: RegistryEntry): RegistryAccessSummary {
 //     words, anybody could fake a voice, but who could fake your
 //     fingerprints. The owner's (Flip's) passkey override covers all
 //     units — to work on any of them or overrule any of them.
+//   - OWNER ROLLOVER (Flip, Dec 24, 2026, ~1:26 AM ET): when Flip puts
+//     his profile and fingerprint on ANY unit, that unit rolls over
+//     to him — his login overrules all other logins on that unit. It
+//     is the owner override above, at the unit's own door: whichever
+//     unit he signs into is his while he is on it, above its assigned
+//     agent and any other login. RECORDED RULE ONLY: no login or
+//     rollover behavior is built in this module — app authentication
+//     is out of scope for the registry and for this change; the rule
+//     governs when the draft is taken up.
 // This module records the model for the registry's approvals; it does
 // NOT rebuild the wider app's action system in this change — the
 // general rule governs all approvals when this draft is taken up.
