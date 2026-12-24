@@ -248,6 +248,21 @@ export const REGISTRY_EQUIPMENT_KINDS: Record<
   other: { kind: 'other', label: 'Other equipment' },
 };
 
+// Custody toggle (Flip, Dec 24, 2026): every issued piece is in hand or
+// taken away, clicked in and out from inside the person's record. Taking
+// a piece away NEVER touches the person's ID activation state — the ID
+// stays open and active; the toggle governs only what the person
+// currently holds.
+export type RegistryEquipmentCustody = 'in_hand' | 'taken_away';
+
+export const REGISTRY_EQUIPMENT_CUSTODY: Record<
+  RegistryEquipmentCustody,
+  { custody: RegistryEquipmentCustody; label: string }
+> = {
+  in_hand: { custody: 'in_hand', label: 'In hand' },
+  taken_away: { custody: 'taken_away', label: 'Taken away' },
+};
+
 export interface RegistryIssuedEquipment {
   id: string;
   kind: RegistryEquipmentKind;
@@ -256,7 +271,35 @@ export interface RegistryIssuedEquipment {
   /** Serial / identifying number on the piece. Every piece is registered
    *  by its numbers — an entry without one is flagged by validation. */
   serialNumber: string;
+  /** Custody toggle: the piece is in the person's hands, or taken away.
+   *  Independent of ID activation — see the governing rule above. */
+  custody: RegistryEquipmentCustody;
   issuedAt?: string | null;
+}
+
+// Access points (Flip, Dec 24, 2026): named doors and areas on a
+// person's record — "Quarantine room door", "Storage", "Lab" — each one
+// allowed or restricted, clicked in and out from inside their record.
+// GOVERNING RULE: access toggles NEVER change the ID activation state.
+// A person who goes into quarantine gets their weapons taken away and
+// the door of the room they are held in restricted — while their ID
+// stays open and active. Activation governs whether the ID is valid at
+// all; the toggles govern what a valid ID can reach.
+export type RegistryAccessState = 'allowed' | 'restricted';
+
+export const REGISTRY_ACCESS_STATES: Record<
+  RegistryAccessState,
+  { access: RegistryAccessState; label: string }
+> = {
+  allowed: { access: 'allowed', label: 'Allowed' },
+  restricted: { access: 'restricted', label: 'Restricted' },
+};
+
+export interface RegistryAccessPoint {
+  id: string;
+  /** Door / area name as recorded (e.g. "Quarantine room door"). */
+  name: string;
+  access: RegistryAccessState;
 }
 
 // A photograph of something the person in question has, labeled with what
@@ -300,6 +343,9 @@ export interface RegistryEntry {
   /** Corporation equipment issued to this person, each piece registered
    *  with its serial/identifying number. */
   issuedEquipment: RegistryIssuedEquipment[];
+  /** Named doors/areas this person's ID can or cannot open — each one
+   *  allowed or restricted. Toggling these never changes idActivation. */
+  accessPoints: RegistryAccessPoint[];
   /** Hired entries: the person's job or position. */
   jobTitle: string;
   /** Hired entries: the description of their duty. */
@@ -337,6 +383,113 @@ export function isIdValid(entry: RegistryEntry): boolean {
   return entry.idActivation === 'active';
 }
 
+// Group files (Flip, Dec 24, 2026 — "that's one of the main things"):
+// the registry separates people into their own files. The files are
+// views over the same records, never copies: Quarantined = status
+// quarantined; Hired = status hired; Apprehended = the Wanted reason
+// (Wanted — apprehend). The owner's own file is his own: in the All
+// view, his entry (clearance overall) stands apart at the top.
+export type RegistryGroupId = 'all' | 'quarantined' | 'hired' | 'apprehended';
+
+export interface RegistryGroupInfo {
+  group: RegistryGroupId;
+  label: string;
+  description: string;
+}
+
+export const REGISTRY_GROUPS: Record<RegistryGroupId, RegistryGroupInfo> = {
+  all: {
+    group: 'all',
+    label: 'All',
+    description:
+      'Every registry entry, with the owner’s own entry apart at the top.',
+  },
+  quarantined: {
+    group: 'quarantined',
+    label: 'Quarantined',
+    description: 'Every entry whose status is Quarantined.',
+  },
+  hired: {
+    group: 'hired',
+    label: 'Hired',
+    description: 'Every entry whose status is Hired.',
+  },
+  apprehended: {
+    group: 'apprehended',
+    label: 'Apprehended',
+    description:
+      'Every entry carrying the Wanted reason — Wanted — apprehend.',
+  },
+};
+
+export const REGISTRY_GROUP_ORDER: RegistryGroupId[] = [
+  'all',
+  'quarantined',
+  'hired',
+  'apprehended',
+];
+
+// The owner's own entry is the one holding Overall clearance — Flip's
+// only, exactly one holder (collection-validated below).
+export function isOwnerEntry(entry: RegistryEntry): boolean {
+  return entry.clearance === 'overall';
+}
+
+export function entryBelongsToGroup(
+  entry: RegistryEntry,
+  group: RegistryGroupId,
+): boolean {
+  switch (group) {
+    case 'all':
+      return true;
+    case 'quarantined':
+      return entry.status === 'quarantined';
+    case 'hired':
+      return entry.status === 'hired';
+    case 'apprehended':
+      return entry.statusReason === 'wanted';
+  }
+}
+
+export function entriesInGroup(
+  entries: readonly RegistryEntry[],
+  group: RegistryGroupId,
+): RegistryEntry[] {
+  return entries.filter((entry) => entryBelongsToGroup(entry, group));
+}
+
+export function countGroupEntries(
+  entries: readonly RegistryEntry[],
+  group: RegistryGroupId,
+): number {
+  return entriesInGroup(entries, group).length;
+}
+
+// Access summary (Flip, Dec 24, 2026): the compact line the entry view
+// shows — how much of what is registered under the person's name is
+// currently in hand / allowed. Reading or changing it never reaches the
+// ID activation state: the toggles govern what a valid ID can reach,
+// never whether the ID is valid.
+export interface RegistryAccessSummary {
+  equipmentInHand: number;
+  equipmentTotal: number;
+  accessPointsAllowed: number;
+  accessPointsTotal: number;
+}
+
+export function accessSummary(entry: RegistryEntry): RegistryAccessSummary {
+  return {
+    equipmentInHand: entry.issuedEquipment.filter(
+      (piece) => piece.custody === 'in_hand',
+    ).length,
+    equipmentTotal: entry.issuedEquipment.length,
+    accessPointsAllowed: entry.accessPoints.filter(
+      (point) => point.access === 'allowed',
+    ).length,
+    accessPointsTotal: entry.accessPoints.length,
+  };
+}
+
 // The pairing rule: signature and fingerprint travel together, or the
 // record is incomplete. Holds for everyone — owner, hire, person in
 // question — no exceptions.
@@ -368,6 +521,13 @@ export function validateRegistryEntry(entry: RegistryEntry): string[] {
     if (!piece.serialNumber.trim()) {
       issues.push(
         `Issued equipment without its serial/identifying number (${piece.name || REGISTRY_EQUIPMENT_KINDS[piece.kind].label}) — every issued piece is registered by its numbers.`,
+      );
+    }
+  }
+  for (const point of entry.accessPoints) {
+    if (!point.name.trim()) {
+      issues.push(
+        'An access point has no door/area name — access is recorded per named door or area.',
       );
     }
   }

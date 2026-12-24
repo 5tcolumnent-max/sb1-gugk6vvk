@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   Fingerprint,
   Shield,
@@ -5,20 +6,31 @@ import {
   ClipboardList,
   User,
   FileText,
+  KeyRound,
+  DoorOpen,
 } from 'lucide-react';
 import {
   REGISTRY_CLEARANCES,
   REGISTRY_CLEARANCE_ORDER,
   REGISTRY_FINGER_SPOTS,
   REGISTRY_EQUIPMENT_KINDS,
+  REGISTRY_EQUIPMENT_CUSTODY,
+  REGISTRY_ACCESS_STATES,
+  REGISTRY_GROUPS,
+  REGISTRY_GROUP_ORDER,
   REGISTRY_ID_ACTIVATION,
   REGISTRY_STATUSES,
   REGISTRY_STATUS_REASONS,
+  accessSummary,
   countFilledFingerSpots,
+  countGroupEntries,
+  entriesInGroup,
   hasSignatureFingerprintPair,
+  isOwnerEntry,
   validateRegistryCollection,
   type RegistryEntry,
   type RegistryFingerId,
+  type RegistryGroupId,
 } from '../lib/registry';
 
 // Prototype One — Registry (Registry ID Pad, Rex app side).
@@ -37,6 +49,16 @@ import {
 // belong to the person in question, never the handler; the registry never
 // signs anyone in, never touches security, and can never power or unlock
 // Rex — owner activation stays the body's R307 fingerprint path.
+//
+// GROUP FILES + ACCESS TOGGLES (Flip, Dec 24, 2026): the panel separates
+// entries into group files — All · Quarantined · Hired · Apprehended —
+// with the owner's own entry apart at the top of All. Each face card
+// shows the person's access state: issued equipment in hand or taken
+// away, and named access points allowed or restricted, with a compact
+// access summary. The toggles are set on the pad (the proving ground);
+// this panel mirrors their state. They NEVER change an ID's activation
+// state — a quarantined person's weapons can be taken away and their
+// quarantine-room door restricted while their ID stays open and active.
 export default function RegistryPanel({
   entries,
 }: {
@@ -44,6 +66,14 @@ export default function RegistryPanel({
 }) {
   const list: readonly RegistryEntry[] = entries ?? [];
   const issues = validateRegistryCollection(list);
+  const [group, setGroup] = useState<RegistryGroupId>('all');
+  const visibleEntries = entriesInGroup(list, group);
+  const ownerEntries =
+    group === 'all' ? visibleEntries.filter(isOwnerEntry) : [];
+  const restEntries =
+    group === 'all'
+      ? visibleEntries.filter((entry) => !isOwnerEntry(entry))
+      : visibleEntries;
 
   return (
     <div className="bg-slate-800/30 border border-slate-700/40 rounded-xl p-4 md:p-5">
@@ -74,6 +104,11 @@ export default function RegistryPanel({
         signs anyone in and can never power or unlock Rex; activation stays
         the owner&rsquo;s fingerprint on the body. ID activation is modeled
         here only — the physical chip read/write awaits reader hardware.
+        Group files separate the registry — Quarantined, Hired,
+        Apprehended — with the owner&rsquo;s own entry apart at the top of
+        All. Access toggles (equipment in hand or taken away; doors and
+        areas allowed or restricted) never change an ID&rsquo;s activation
+        state.
       </p>
 
       {issues.length > 0 && (
@@ -93,11 +128,65 @@ export default function RegistryPanel({
           its records stay the source until then.
         </p>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
-          {list.map((entry) => (
-            <RegistryFaceCard key={entry.id} entry={entry} />
-          ))}
-        </div>
+        <>
+          <div className="flex items-center gap-1.5 flex-wrap mt-4">
+            {REGISTRY_GROUP_ORDER.map((groupId) => {
+              const info = REGISTRY_GROUPS[groupId];
+              const count = countGroupEntries(list, groupId);
+              const selected = group === groupId;
+              return (
+                <button
+                  key={groupId}
+                  type="button"
+                  onClick={() => setGroup(groupId)}
+                  className={`text-[10px] font-semibold border rounded-full px-2.5 py-1 ${
+                    selected
+                      ? 'text-sky-300 bg-sky-400/10 border-sky-400/30'
+                      : 'text-slate-400 bg-slate-400/5 border-slate-700/40 hover:text-slate-200'
+                  }`}
+                >
+                  {info.label} · {count}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[10px] text-slate-600 mt-2">
+            {REGISTRY_GROUPS[group].description}
+          </p>
+          {visibleEntries.length === 0 ? (
+            <p className="text-[11px] text-slate-500 mt-4">
+              No entries in the {REGISTRY_GROUPS[group].label} file.
+            </p>
+          ) : group === 'all' ? (
+            <>
+              {ownerEntries.length > 0 && (
+                <div className="mt-4">
+                  <p className="text-[10px] text-slate-500 uppercase tracking-wider">
+                    Owner&rsquo;s own entry — apart
+                  </p>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-2">
+                    {ownerEntries.map((entry) => (
+                      <RegistryFaceCard key={entry.id} entry={entry} />
+                    ))}
+                  </div>
+                </div>
+              )}
+              {restEntries.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+                  {restEntries.map((entry) => (
+                    <RegistryFaceCard key={entry.id} entry={entry} />
+                  ))}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+              {visibleEntries.map((entry) => (
+                <RegistryFaceCard key={entry.id} entry={entry} />
+              ))}
+            </div>
+          )}
+        </>
       )}
     </div>
   );
@@ -115,6 +204,7 @@ function RegistryFaceCard({ entry }: { entry: RegistryEntry }) {
   }[entry.idActivation];
   const filled = countFilledFingerSpots(entry);
   const paired = hasSignatureFingerprintPair(entry);
+  const summary = accessSummary(entry);
   const spotById = new Map<RegistryFingerId, string | null>(
     entry.fingerprints.map((spot) => [spot.finger, spot.padCropImageRef]),
   );
@@ -219,6 +309,12 @@ function RegistryFaceCard({ entry }: { entry: RegistryEntry }) {
         {' · '}
         Fingers: {filled} of 10 spots filled
       </p>
+      <p className="text-[10px] text-slate-500 mt-1 flex items-center gap-1">
+        <KeyRound className="w-3 h-3 shrink-0" />
+        Access: {summary.equipmentInHand} of {summary.equipmentTotal}{' '}
+        equipment in hand · {summary.accessPointsAllowed} of{' '}
+        {summary.accessPointsTotal} access points allowed
+      </p>
 
       <div className="grid grid-cols-5 gap-1.5 mt-2">
         {REGISTRY_FINGER_SPOTS.map((spot) => {
@@ -271,8 +367,46 @@ function RegistryFaceCard({ entry }: { entry: RegistryEntry }) {
                     ? ` — ${piece.name}`
                     : ''}
                 </span>
-                <span className="font-mono text-[10px] text-slate-400 shrink-0">
-                  {piece.serialNumber || 'no number recorded'}
+                <span className="flex items-baseline gap-1.5 shrink-0">
+                  <span className="font-mono text-[10px] text-slate-400">
+                    {piece.serialNumber || 'no number recorded'}
+                  </span>
+                  <span
+                    className={`text-[9px] font-semibold border rounded-full px-1.5 py-px ${
+                      piece.custody === 'taken_away'
+                        ? 'text-amber-300 bg-amber-400/10 border-amber-400/30'
+                        : 'text-emerald-300 bg-emerald-400/10 border-emerald-400/30'
+                    }`}
+                  >
+                    {REGISTRY_EQUIPMENT_CUSTODY[piece.custody].label}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {entry.accessPoints.length > 0 && (
+        <div className="mt-3">
+          <p className="text-[10px] text-slate-500 uppercase tracking-wider flex items-center gap-1">
+            <DoorOpen className="w-3 h-3" /> Access points
+          </p>
+          <ul className="mt-1 space-y-1">
+            {entry.accessPoints.map((point) => (
+              <li
+                key={point.id}
+                className="text-[11px] text-slate-300 leading-snug flex items-baseline justify-between gap-2"
+              >
+                <span>{point.name}</span>
+                <span
+                  className={`text-[9px] font-semibold border rounded-full px-1.5 py-px shrink-0 ${
+                    point.access === 'restricted'
+                      ? 'text-red-300 bg-red-400/10 border-red-400/30'
+                      : 'text-emerald-300 bg-emerald-400/10 border-emerald-400/30'
+                  }`}
+                >
+                  {REGISTRY_ACCESS_STATES[point.access].label}
                 </span>
               </li>
             ))}
