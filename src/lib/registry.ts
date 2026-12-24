@@ -1,0 +1,288 @@
+// Prototype One — Registry ID Pad data model (Rex app side).
+// Brain-Start Integration Spec, Section D (Flip, Dec 23, 2026). Additive
+// module: it changes no existing behavior, touches no sign-in/security code,
+// and has no path to Rex power activation. The Robotics dashboard reads from
+// it for display only.
+//
+// WHAT THIS MIRRORS: the Registry ID Pad Space (the proving ground, proven
+// on Flip's phone Dec 24, 2026) keeps one record per PERSON IN QUESTION —
+// never the handler operating the unit. Each record holds the person's
+// photo, their signature, and their fingerprints together: the complete
+// signing card. This module models that same record so the Rex app can
+// render it when the registry feed is connected.
+//
+// HONEST STATE: no registry data source is connected to the Rex app yet.
+// The panel fed by this model shows an empty registry — no entries, and
+// NEVER seeded or invented people. This run is simulation on Flip's
+// profile until Rex is live (spec Section D, test pathway phase 2); when
+// Rex is up, the live feed goes straight to the app.
+//
+// LANE RULES (spec Section D — they hold in the model, not just the prose):
+//   - A registry record belongs to the person in question, never the
+//     handler. Nothing here records a handler identity.
+//   - The registry lane is separate: it never signs anyone in, never
+//     touches the security system, and can never power or unlock Rex.
+//     Owner activation stays Section 1: Flip's own fingerprint on the
+//     body's R307 module, and nothing else.
+//   - Signature + fingerprint are always paired — a document signed
+//     through this system never carries a signature alone.
+//   - Overall clearance has exactly ONE holder: the owner's own entry.
+
+export type RegistryHand = 'right' | 'left';
+
+export type RegistryFingerName =
+  | 'thumb'
+  | 'index'
+  | 'middle'
+  | 'ring'
+  | 'little';
+
+// One id per finger spot, in the pad's own naming (right_thumb … left_little).
+export type RegistryFingerId =
+  | 'right_thumb'
+  | 'right_index'
+  | 'right_middle'
+  | 'right_ring'
+  | 'right_little'
+  | 'left_thumb'
+  | 'left_index'
+  | 'left_middle'
+  | 'left_ring'
+  | 'left_little';
+
+export interface RegistryFingerSpotInfo {
+  id: RegistryFingerId;
+  hand: RegistryHand;
+  finger: RegistryFingerName;
+  label: string;
+  shortLabel: string;
+}
+
+// The ten labeled spots, right hand first, thumb to little — the same
+// order the face card's fingerprint strip reads in.
+export const REGISTRY_FINGER_SPOTS: RegistryFingerSpotInfo[] = [
+  { id: 'right_thumb', hand: 'right', finger: 'thumb', label: 'Right thumb', shortLabel: 'R thumb' },
+  { id: 'right_index', hand: 'right', finger: 'index', label: 'Right index', shortLabel: 'R index' },
+  { id: 'right_middle', hand: 'right', finger: 'middle', label: 'Right middle', shortLabel: 'R middle' },
+  { id: 'right_ring', hand: 'right', finger: 'ring', label: 'Right ring', shortLabel: 'R ring' },
+  { id: 'right_little', hand: 'right', finger: 'little', label: 'Right little', shortLabel: 'R little' },
+  { id: 'left_thumb', hand: 'left', finger: 'thumb', label: 'Left thumb', shortLabel: 'L thumb' },
+  { id: 'left_index', hand: 'left', finger: 'index', label: 'Left index', shortLabel: 'L index' },
+  { id: 'left_middle', hand: 'left', finger: 'middle', label: 'Left middle', shortLabel: 'L middle' },
+  { id: 'left_ring', hand: 'left', finger: 'ring', label: 'Left ring', shortLabel: 'L ring' },
+  { id: 'left_little', hand: 'left', finger: 'little', label: 'Left little', shortLabel: 'L little' },
+];
+
+// One finger's captures. The spot shows the isolated fingertip-pad crop;
+// the full original photo is always kept alongside it (the pad never
+// discards the source). The circle registration mark is a third capture
+// the same spot can carry.
+export interface RegistryFingerprintSpot {
+  finger: RegistryFingerId;
+  /** Isolated fingertip-pad crop — what the spot and the face card show. */
+  padCropImageRef: string | null;
+  /** The full original camera photo the crop came from. Always kept. */
+  originalImageRef: string | null;
+  /** The registration-circle touch capture for this finger, when taken. */
+  registrationImageRef?: string | null;
+  capturedAt?: string | null;
+}
+
+export function emptyFingerprintSpots(): RegistryFingerprintSpot[] {
+  return REGISTRY_FINGER_SPOTS.map((spot) => ({
+    finger: spot.id,
+    padCropImageRef: null,
+    originalImageRef: null,
+    registrationImageRef: null,
+    capturedAt: null,
+  }));
+}
+
+export type RegistryStatus =
+  | 'contained'
+  | 'quarantined'
+  | 'left_alone'
+  | 'hired';
+
+export interface RegistryStatusInfo {
+  status: RegistryStatus;
+  label: string;
+  description: string;
+}
+
+export const REGISTRY_STATUSES: Record<RegistryStatus, RegistryStatusInfo> = {
+  contained: {
+    status: 'contained',
+    label: 'Contained',
+    description: 'The person is held/contained under the standing orders on the entry.',
+  },
+  quarantined: {
+    status: 'quarantined',
+    label: 'Quarantined',
+    description: 'The person is quarantined; the entry carries the reason (infected, dangerous, or wanted).',
+  },
+  left_alone: {
+    status: 'left_alone',
+    label: 'Left alone',
+    description: 'No action against this person; the standing order is to leave them alone.',
+  },
+  hired: {
+    status: 'hired',
+    label: 'Hired',
+    description:
+      'The person is hired through this pad (the Commercial Rex hiring record): the entry carries their job/position and a description of their duty.',
+  },
+};
+
+export type RegistryStatusReason = 'infected' | 'dangerous' | 'wanted';
+
+export const REGISTRY_STATUS_REASONS: Record<
+  RegistryStatusReason,
+  { reason: RegistryStatusReason; label: string }
+> = {
+  infected: { reason: 'infected', label: 'Infected' },
+  dangerous: { reason: 'dangerous', label: 'Dangerous' },
+  // Flip, Dec 23, 2026: "Wanted will be with apprehend" — the reason reads
+  // with its handling order wherever it is displayed.
+  wanted: { reason: 'wanted', label: 'Wanted — apprehend' },
+};
+
+export type RegistryClearance =
+  | 'entry'
+  | 'intermediary'
+  | 'advanced'
+  | 'overall';
+
+export interface RegistryClearanceInfo {
+  clearance: RegistryClearance;
+  /** Bar position, 1–4. Overall is level four — Flip's only. */
+  level: number;
+  label: string;
+}
+
+export const REGISTRY_CLEARANCES: Record<
+  RegistryClearance,
+  RegistryClearanceInfo
+> = {
+  entry: { clearance: 'entry', level: 1, label: 'Entry' },
+  intermediary: { clearance: 'intermediary', level: 2, label: 'Intermediary' },
+  advanced: { clearance: 'advanced', level: 3, label: 'Advanced' },
+  overall: { clearance: 'overall', level: 4, label: 'Overall' },
+};
+
+export const REGISTRY_CLEARANCE_ORDER: RegistryClearance[] = [
+  'entry',
+  'intermediary',
+  'advanced',
+  'overall',
+];
+
+// A photograph of something the person in question has, labeled with what
+// it is and what the person claims it is. The camera records only what it
+// can see; a chip or magnetic stripe needs reader hardware, not a camera.
+export interface RegistryItemScan {
+  id: string;
+  photoRef: string | null;
+  /** What the item is (our label). */
+  itemLabel: string;
+  /** What the person claims it is (their label). */
+  claimLabel: string;
+  createdAt?: string | null;
+}
+
+// One registry record: one person in question, everything together.
+// There is deliberately no handler field — a registry entry is never the
+// handler's identity (spec Section D, identity separation).
+export interface RegistryEntry {
+  id: string;
+  name: string;
+  photoImageRef: string | null;
+  signatureImageRef: string | null;
+  fingerprints: RegistryFingerprintSpot[];
+  /** Legacy single-capture fields, kept from the pad's first version. */
+  legacyFingerprintImageRef?: string | null;
+  legacyFingerprintOriginalImageRef?: string | null;
+  legacyRegistrationImageRef?: string | null;
+  status: RegistryStatus;
+  /** Set only for contained / quarantined entries. */
+  statusReason: RegistryStatusReason | null;
+  clearance: RegistryClearance;
+  /** Hired entries: the person's job or position. */
+  jobTitle: string;
+  /** Hired entries: the description of their duty. */
+  dutyDescription: string;
+  /** Free-text orders / instructions standing on this entry. */
+  orders: string;
+  filed: boolean;
+  filedAt: string | null;
+  scans: RegistryItemScan[];
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
+// The honest default: an empty registry. No entries are bundled, seeded,
+// or invented — records appear here only when a real registry source is
+// connected and reports them.
+export const EMPTY_REGISTRY_ENTRIES: RegistryEntry[] = [];
+
+export function countFilledFingerSpots(entry: RegistryEntry): number {
+  return entry.fingerprints.filter(
+    (spot) => spot.padCropImageRef != null || spot.originalImageRef != null,
+  ).length;
+}
+
+export function entryHasAnyFingerprint(entry: RegistryEntry): boolean {
+  return (
+    countFilledFingerSpots(entry) > 0 ||
+    entry.legacyFingerprintImageRef != null ||
+    entry.legacyRegistrationImageRef != null
+  );
+}
+
+// The pairing rule: signature and fingerprint travel together, or the
+// record is incomplete. Holds for everyone — owner, hire, person in
+// question — no exceptions.
+export function hasSignatureFingerprintPair(entry: RegistryEntry): boolean {
+  return entry.signatureImageRef != null && entryHasAnyFingerprint(entry);
+}
+
+export function validateRegistryEntry(entry: RegistryEntry): string[] {
+  const issues: string[] = [];
+  if (!entry.name.trim()) issues.push('Entry has no name.');
+  if (entry.signatureImageRef != null && !entryHasAnyFingerprint(entry)) {
+    issues.push(
+      'Signature without a fingerprint — signature and fingerprint are always paired.',
+    );
+  }
+  if (entry.signatureImageRef == null && entryHasAnyFingerprint(entry)) {
+    issues.push(
+      'Fingerprint without a signature — signature and fingerprint are always paired.',
+    );
+  }
+  if (
+    entry.statusReason != null &&
+    entry.status !== 'contained' &&
+    entry.status !== 'quarantined'
+  ) {
+    issues.push('A status reason belongs only to a Contained or Quarantined entry.');
+  }
+  return issues;
+}
+
+export function validateRegistryCollection(
+  entries: readonly RegistryEntry[],
+): string[] {
+  const issues: string[] = [];
+  const overallHolders = entries.filter((e) => e.clearance === 'overall');
+  if (overallHolders.length > 1) {
+    issues.push(
+      'Overall clearance has more than one holder — it belongs to the owner’s own entry only.',
+    );
+  }
+  for (const entry of entries) {
+    for (const issue of validateRegistryEntry(entry)) {
+      issues.push(`${entry.name || entry.id}: ${issue}`);
+    }
+  }
+  return issues;
+}

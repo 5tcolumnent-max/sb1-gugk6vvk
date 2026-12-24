@@ -1,0 +1,254 @@
+import {
+  Fingerprint,
+  Shield,
+  Briefcase,
+  ClipboardList,
+  User,
+  FileText,
+} from 'lucide-react';
+import {
+  REGISTRY_CLEARANCES,
+  REGISTRY_CLEARANCE_ORDER,
+  REGISTRY_FINGER_SPOTS,
+  REGISTRY_STATUSES,
+  REGISTRY_STATUS_REASONS,
+  countFilledFingerSpots,
+  hasSignatureFingerprintPair,
+  validateRegistryCollection,
+  type RegistryEntry,
+  type RegistryFingerId,
+} from '../lib/registry';
+
+// Prototype One — Registry (Registry ID Pad, Rex app side).
+// Brain-Start Integration Spec, Section D (Flip, Dec 23, 2026). Additive
+// panel: it renders below the Feed & Voice panel in the Robotics section
+// and changes nothing else on the dashboard.
+//
+// HONEST DEFAULT — the same discipline as the Power State (Off) and
+// Feed & Voice (No Feed / Unverified) panels: no registry data source is
+// connected to this app yet, so the registry shows NO ENTRIES. Nothing is
+// seeded and nobody is invented. This run is simulation on Flip's profile
+// until Rex is live; when Rex is up, the live feed goes straight to the
+// app and real entries render here.
+//
+// LANE RULES shown on the panel because they are the design: records
+// belong to the person in question, never the handler; the registry never
+// signs anyone in, never touches security, and can never power or unlock
+// Rex — owner activation stays the body's R307 fingerprint path.
+export default function RegistryPanel({
+  entries,
+}: {
+  entries?: readonly RegistryEntry[] | null;
+}) {
+  const list: readonly RegistryEntry[] = entries ?? [];
+  const issues = validateRegistryCollection(list);
+
+  return (
+    <div className="bg-slate-800/30 border border-slate-700/40 rounded-xl p-4 md:p-5">
+      <div className="flex items-center gap-3 flex-wrap">
+        <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-slate-800 border border-slate-700/60">
+          <Fingerprint className="w-[18px] h-[18px] text-sky-300" />
+        </div>
+        <div className="min-w-0">
+          <p className="text-sm font-bold text-white leading-tight">
+            Prototype One — Registry
+          </p>
+          <p className="text-[11px] text-slate-500 leading-tight mt-0.5">
+            The Registry ID Pad record, in the app: one face card per person
+            in question — photo, signature, and fingerprints together.
+          </p>
+        </div>
+        <span className="ml-auto flex items-center gap-1.5 text-[10px] font-semibold border rounded-full px-2.5 py-1 text-slate-300 bg-slate-400/10 border-slate-400/30">
+          <span className="w-1.5 h-1.5 rounded-full bg-slate-400" />
+          {list.length === 0
+            ? 'No entries'
+            : `${list.length} ${list.length === 1 ? 'entry' : 'entries'}`}
+        </span>
+      </div>
+
+      <p className="text-[10px] text-slate-600 mt-3">
+        Simulation — no registry data connected to the app yet. Records
+        belong to the person in question, never the handler. This lane never
+        signs anyone in and can never power or unlock Rex; activation stays
+        the owner&rsquo;s fingerprint on the body.
+      </p>
+
+      {issues.length > 0 && (
+        <div className="mt-3 bg-red-900/20 border border-red-700/40 rounded-lg px-3 py-2">
+          {issues.map((issue) => (
+            <p key={issue} className="text-[11px] text-red-300 leading-snug">
+              {issue}
+            </p>
+          ))}
+        </div>
+      )}
+
+      {list.length === 0 ? (
+        <p className="text-[11px] text-slate-500 mt-4">
+          No registry entries yet. Entries land here when the Registry ID
+          Pad feed is connected — the pad itself is the proving ground, and
+          its records stay the source until then.
+        </p>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+          {list.map((entry) => (
+            <RegistryFaceCard key={entry.id} entry={entry} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RegistryFaceCard({ entry }: { entry: RegistryEntry }) {
+  const status = REGISTRY_STATUSES[entry.status];
+  const clearance = REGISTRY_CLEARANCES[entry.clearance];
+  const filled = countFilledFingerSpots(entry);
+  const paired = hasSignatureFingerprintPair(entry);
+  const spotById = new Map<RegistryFingerId, string | null>(
+    entry.fingerprints.map((spot) => [spot.finger, spot.padCropImageRef]),
+  );
+
+  return (
+    <div className="bg-slate-900/40 border border-slate-800/60 rounded-lg p-3.5">
+      <div className="flex gap-3">
+        <div className="w-20 shrink-0">
+          {entry.photoImageRef ? (
+            <img
+              src={entry.photoImageRef}
+              alt={entry.name}
+              className="w-20 h-24 object-cover rounded-md border border-slate-700/50"
+            />
+          ) : (
+            <div className="w-20 h-24 rounded-md border border-slate-800 bg-slate-900/60 flex flex-col items-center justify-center gap-1">
+              <User className="w-5 h-5 text-slate-600" />
+              <span className="text-[9px] text-slate-600">No photo</span>
+            </div>
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-bold text-white leading-tight truncate">
+            {entry.name}
+          </p>
+          <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+            <span className="text-[10px] font-semibold border rounded-full px-2 py-0.5 text-sky-300 bg-sky-400/10 border-sky-400/30">
+              {status.label}
+              {entry.statusReason
+                ? ` — ${REGISTRY_STATUS_REASONS[entry.statusReason].label}`
+                : ''}
+            </span>
+            {entry.filed && (
+              <span className="text-[10px] font-semibold border rounded-full px-2 py-0.5 text-emerald-300 bg-emerald-400/10 border-emerald-400/30">
+                Filed{entry.filedAt ? ` ${new Date(entry.filedAt).toLocaleDateString()}` : ''}
+              </span>
+            )}
+          </div>
+          {entry.status === 'hired' && entry.jobTitle && (
+            <p className="text-[11px] text-slate-300 mt-1.5 flex items-center gap-1">
+              <Briefcase className="w-3 h-3 text-slate-500 shrink-0" />
+              Hired — {entry.jobTitle}
+            </p>
+          )}
+          {entry.status === 'hired' && entry.dutyDescription && (
+            <p className="text-[11px] text-slate-400 leading-snug mt-0.5">
+              Duty: {entry.dutyDescription}
+            </p>
+          )}
+          <div className="mt-2">
+            <div className="flex items-center gap-1">
+              {REGISTRY_CLEARANCE_ORDER.map((level) => (
+                <span
+                  key={level}
+                  className={`h-1.5 flex-1 rounded-full ${
+                    REGISTRY_CLEARANCES[level].level <= clearance.level
+                      ? 'bg-sky-400'
+                      : 'bg-slate-700/60'
+                  }`}
+                />
+              ))}
+            </div>
+            <p className="text-[10px] text-slate-500 mt-1 flex items-center gap-1">
+              <Shield className="w-3 h-3 shrink-0" />
+              Clearance: {clearance.label} ({clearance.level}/4)
+              {entry.clearance === 'overall' ? ' — owner’s own entry' : ''}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-3 bg-white rounded-md border border-slate-700/40 px-2 py-1.5 flex items-center justify-center min-h-10">
+        {entry.signatureImageRef ? (
+          <img
+            src={entry.signatureImageRef}
+            alt={`${entry.name} signature`}
+            className="max-h-10 object-contain"
+          />
+        ) : (
+          <span className="text-[10px] text-slate-500">No signature yet</span>
+        )}
+      </div>
+      <p className="text-[10px] text-slate-500 mt-1.5">
+        {paired
+          ? 'Signature + fingerprint — paired'
+          : 'Signature + fingerprint — not paired yet'}
+        {' · '}
+        Fingers: {filled} of 10 spots filled
+      </p>
+
+      <div className="grid grid-cols-5 gap-1.5 mt-2">
+        {REGISTRY_FINGER_SPOTS.map((spot) => {
+          const ref = spotById.get(spot.id);
+          return (
+            <div key={spot.id} className="min-w-0">
+              <div className="aspect-square rounded border border-slate-800 bg-slate-900/60 overflow-hidden flex items-center justify-center">
+                {ref ? (
+                  <img
+                    src={ref}
+                    alt={spot.label}
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Fingerprint className="w-3.5 h-3.5 text-slate-700" />
+                )}
+              </div>
+              <p className="text-[8px] text-slate-600 text-center mt-0.5 leading-tight">
+                {spot.shortLabel}
+              </p>
+            </div>
+          );
+        })}
+      </div>
+
+      {entry.orders && (
+        <p className="text-[11px] text-slate-400 leading-snug mt-3 flex gap-1">
+          <ClipboardList className="w-3 h-3 text-slate-500 shrink-0 mt-0.5" />
+          <span>
+            <span className="text-slate-500">Orders / instructions: </span>
+            {entry.orders}
+          </span>
+        </p>
+      )}
+      {entry.scans.length > 0 && (
+        <div className="mt-2">
+          {entry.scans.map((scan) => (
+            <p
+              key={scan.id}
+              className="text-[11px] text-slate-400 leading-snug flex gap-1"
+            >
+              <FileText className="w-3 h-3 text-slate-500 shrink-0 mt-0.5" />
+              <span>
+                {scan.itemLabel}
+                {scan.claimLabel ? (
+                  <span className="text-slate-500">
+                    {' '}
+                    — claimed: {scan.claimLabel}
+                  </span>
+                ) : null}
+              </span>
+            </p>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
