@@ -230,6 +230,23 @@ export const DEFAULT_ID_ACTIVATION: RegistryIdActivation = 'inactive';
 // person's record with its numbers: the serial number, whatever
 // identifying numbers are on it. Issued to the person; owned by the
 // corporation; on the record.
+//
+// THE LEVEL FOUR EXCEPTION (Flip, Dec 24, 2026, ~12:23 AM ET) — the
+// owner's card only: Flip is the founder and the primary investigator,
+// so he can pick up ANY taser, any primary weapon, any handcuffs, any
+// radio registered to the private sector. Only on level four — his
+// card. Everyone else stays the same. His equipment is NOT permanently
+// assigned to him the way everyone else's is: on his card he simply
+// types the equipment that is with him, and he SKIPS the serial-number
+// step — for him only — because he has no permanent one; he grabs
+// whatever is free, whatever is not assigned to someone else. So:
+// owner entry = carry entries (typed, serial optional, non-permanent);
+// every other entry = registered assignment (serial required,
+// permanent until taken away), unchanged. The exception is keyed to
+// the Overall-clearance owner entry — the same one-holder guard as
+// Overall itself (isOwnerEntry) — and the only way a carry entry comes
+// into existence is addCarriedEquipment, which refuses every non-owner
+// entry, so the exception cannot be applied to anyone else.
 export type RegistryEquipmentKind =
   | 'taser'
   | 'primary_weapon'
@@ -263,14 +280,38 @@ export const REGISTRY_EQUIPMENT_CUSTODY: Record<
   taken_away: { custody: 'taken_away', label: 'Taken away' },
 };
 
+// Assignment (the Level Four exception, above): a piece is either
+// ASSIGNED — permanently issued to the person, registered by its
+// serial number, the rule for everyone — or CARRIED — a carry entry on
+// the owner's own card only: typed in by the owner, serial optional,
+// never a permanent assignment. Records written before this field
+// existed carry no value and read as 'assigned' everywhere it matters
+// (see isCarriedEquipment and the validation below).
+export type RegistryEquipmentAssignment = 'assigned' | 'carried';
+
+export const REGISTRY_EQUIPMENT_ASSIGNMENTS: Record<
+  RegistryEquipmentAssignment,
+  { assignment: RegistryEquipmentAssignment; label: string }
+> = {
+  assigned: { assignment: 'assigned', label: 'Assigned' },
+  carried: { assignment: 'carried', label: 'Carried' },
+};
+
 export interface RegistryIssuedEquipment {
   id: string;
   kind: RegistryEquipmentKind;
   /** The equipment's name/type as recorded (e.g. the specific model). */
   name: string;
-  /** Serial / identifying number on the piece. Every piece is registered
-   *  by its numbers — an entry without one is flagged by validation. */
+  /** Serial / identifying number on the piece. Every ASSIGNED piece is
+   *  registered by its numbers — an assigned entry without one is
+   *  flagged by validation. A CARRIED piece (owner's card only, the
+   *  Level Four exception) may leave this empty: the owner skips the
+   *  serial step because nothing is permanently his. */
   serialNumber: string;
+  /** Assigned (permanent, serial required — everyone) or carried
+   *  (owner-only carry entry, serial optional, non-permanent). Absent
+   *  on older records, which are assigned. */
+  assignment?: RegistryEquipmentAssignment;
   /** Custody toggle: the piece is in the person's hands, or taken away.
    *  Independent of ID activation — see the governing rule above. */
   custody: RegistryEquipmentCustody;
@@ -472,7 +513,9 @@ export interface RegistryEntry {
    *  and as a line on the face card. Empty when none is assigned. */
   classification: string;
   /** Corporation equipment issued to this person, each piece registered
-   *  with its serial/identifying number. */
+   *  with its serial/identifying number. On the owner's own entry the
+   *  list also holds his carry entries (the Level Four exception — see
+   *  RegistryIssuedEquipment.assignment). */
   issuedEquipment: RegistryIssuedEquipment[];
   /** Named doors/areas this person's ID can or cannot open — each one
    *  allowed or restricted. Toggling these never changes idActivation. */
@@ -573,6 +616,33 @@ export function isOwnerEntry(entry: RegistryEntry): boolean {
   return entry.clearance === 'overall';
 }
 
+// The Level Four equipment exception (see the issued-equipment note
+// above): a piece is a CARRY entry only when it is marked carried —
+// and carry entries exist only on the owner's own entry, because
+// addCarriedEquipment (the only way to make one) refuses every other
+// entry, and validation flags a carried piece found anywhere else.
+// Everything not marked carried is assigned equipment, the standing
+// rule for everyone, owner included.
+export function isCarriedEquipment(piece: RegistryIssuedEquipment): boolean {
+  return piece.assignment === 'carried';
+}
+
+/** The owner's carry entries on an entry — always empty for anyone
+ *  but the owner; the panel shows these apart from assigned gear. */
+export function carriedEquipment(
+  entry: RegistryEntry,
+): RegistryIssuedEquipment[] {
+  return entry.issuedEquipment.filter((piece) => isCarriedEquipment(piece));
+}
+
+/** The permanently assigned pieces on an entry — serial-registered,
+ *  subject to custody and the deactivation/recovery flow. */
+export function assignedEquipment(
+  entry: RegistryEntry,
+): RegistryIssuedEquipment[] {
+  return entry.issuedEquipment.filter((piece) => !isCarriedEquipment(piece));
+}
+
 export function entryBelongsToGroup(
   entry: RegistryEntry,
   group: RegistryGroupId,
@@ -616,11 +686,15 @@ export interface RegistryAccessSummary {
 }
 
 export function accessSummary(entry: RegistryEntry): RegistryAccessSummary {
+  // The summary counts ASSIGNED equipment only: the owner's carry
+  // entries are not assignments, so they never enter the in-hand /
+  // total counts (they show in their own panel section).
+  const assigned = assignedEquipment(entry);
   return {
-    equipmentInHand: entry.issuedEquipment.filter(
+    equipmentInHand: assigned.filter(
       (piece) => piece.custody === 'in_hand',
     ).length,
-    equipmentTotal: entry.issuedEquipment.length,
+    equipmentTotal: assigned.length,
     accessPointsAllowed: entry.accessPoints.filter(
       (point) => point.access === 'allowed',
     ).length,
@@ -791,6 +865,48 @@ export function passkeyOkayFor(
   return okays.length > 0 ? okays[okays.length - 1] : null;
 }
 
+export interface RegistryCarriedEquipmentInput {
+  id: string;
+  kind: RegistryEquipmentKind;
+  /** What the owner types in — the equipment that is with him. */
+  name?: string;
+  /** Optional, owner only: he skips the serial step because he has no
+   *  permanent piece. Recorded when he supplies one, never required. */
+  serialNumber?: string | null;
+  /** When he picked it up (ISO), when the recorder supplies it. */
+  at?: string | null;
+}
+
+// Add a CARRY entry to the owner's own card (the Level Four exception).
+// The owner types what he is carrying; the serial is optional; the
+// piece is flagged carried — not permanently assigned — and starts in
+// hand, outside the deactivation/recovery flow (nothing is seized back
+// from the owner; the flow exists for issued gear).
+//
+// STRUCTURAL GUARD: this is the ONLY way a carry entry is created, and
+// it refuses every entry but the Overall-clearance owner's own — for a
+// non-owner entry it returns the entry unchanged, so a carry entry
+// cannot be created on anyone else's card. Validation independently
+// flags a carried piece found on a non-owner entry, so even a record
+// written some other way cannot pass as one.
+export function addCarriedEquipment(
+  entry: RegistryEntry,
+  input: RegistryCarriedEquipmentInput,
+): RegistryEntry {
+  if (!isOwnerEntry(entry)) return entry;
+  const piece: RegistryIssuedEquipment = {
+    id: input.id,
+    kind: input.kind,
+    name: input.name ?? '',
+    serialNumber: (input.serialNumber ?? '').trim(),
+    assignment: 'carried',
+    custody: 'in_hand',
+    recoveryState: 'active',
+    issuedAt: input.at ?? null,
+  };
+  return { ...entry, issuedEquipment: [...entry.issuedEquipment, piece] };
+}
+
 // The pairing rule: signature and fingerprint travel together, or the
 // record is incomplete. Holds for everyone — owner, hire, person in
 // question — no exceptions.
@@ -819,9 +935,21 @@ export function validateRegistryEntry(entry: RegistryEntry): string[] {
     issues.push('A status reason belongs only to a Contained or Quarantined entry.');
   }
   for (const piece of entry.issuedEquipment) {
+    const label = piece.name || REGISTRY_EQUIPMENT_KINDS[piece.kind].label;
+    if (isCarriedEquipment(piece)) {
+      // The Level Four exception: a carry entry's empty serial is the
+      // design, never a flag — but only on the owner's own entry. A
+      // carried piece anywhere else is the exception misapplied.
+      if (!isOwnerEntry(entry)) {
+        issues.push(
+          `Carried equipment on a non-owner entry (${label}) — the Level Four carry exception belongs to the owner's own entry (Overall clearance) only; everyone else's equipment is a registered assignment with its serial number.`,
+        );
+      }
+      continue;
+    }
     if (!piece.serialNumber.trim()) {
       issues.push(
-        `Issued equipment without its serial/identifying number (${piece.name || REGISTRY_EQUIPMENT_KINDS[piece.kind].label}) — every issued piece is registered by its numbers.`,
+        `Issued equipment without its serial/identifying number (${label}) — every issued piece is registered by its numbers.`,
       );
     }
   }
@@ -833,6 +961,9 @@ export function validateRegistryEntry(entry: RegistryEntry): string[] {
     }
   }
   for (const piece of entry.issuedEquipment) {
+    // Carried pieces (the owner's Level Four carry entries) never enter
+    // the deactivation/recovery flow — none of these checks apply.
+    if (isCarriedEquipment(piece)) continue;
     const label =
       piece.name || REGISTRY_EQUIPMENT_KINDS[piece.kind].label;
     if (piece.recoveryState === 'deactivated' && piece.custody === 'in_hand') {
@@ -866,9 +997,16 @@ export function validateRegistryEntry(entry: RegistryEntry): string[] {
     }
   }
   for (const event of entry.equipmentEvents) {
-    if (!entry.issuedEquipment.some((piece) => piece.id === event.equipmentId)) {
+    const target = entry.issuedEquipment.find(
+      (piece) => piece.id === event.equipmentId,
+    );
+    if (!target) {
       issues.push(
         'An equipment event names a piece that is not on this entry’s issued-equipment register.',
+      );
+    } else if (isCarriedEquipment(target)) {
+      issues.push(
+        'An equipment event names a carried piece — the owner’s carry entries never enter the deactivation/recovery flow.',
       );
     }
   }
