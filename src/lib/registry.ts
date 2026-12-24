@@ -247,6 +247,18 @@ export const DEFAULT_ID_ACTIVATION: RegistryIdActivation = 'inactive';
 // Overall itself (isOwnerEntry) — and the only way a carry entry comes
 // into existence is addCarriedEquipment, which refuses every non-owner
 // entry, so the exception cannot be applied to anyone else.
+//
+// LEGALITY RULE OF THUMB (Flip, Dec 24, 2026, ~12:28 AM ET): the only
+// equipment anyone is allowed to use, overall, is equipment REGISTERED
+// on the whole project. When equipment is assigned to anybody else,
+// everything must be registered — serials, full registration. In this
+// model that means: non-owner equipment is registered equipment only —
+// there is no path for an unregistered piece on a non-owner entry (no
+// factory creates one, and validation flags an assigned piece missing
+// its serial). The owner's level-four carry entries are the SOLE
+// exception: he taps in a piece with no registration, and that
+// exception exists only on his own entry, through the one guarded
+// factory above.
 export type RegistryEquipmentKind =
   | 'taser'
   | 'primary_weapon'
@@ -296,6 +308,14 @@ export const REGISTRY_EQUIPMENT_ASSIGNMENTS: Record<
   assigned: { assignment: 'assigned', label: 'Assigned' },
   carried: { assignment: 'carried', label: 'Carried' },
 };
+
+// The standing line on the owner's card (Flip, Dec 24, 2026, ~12:26 AM
+// ET): wherever another entry shows a serial number beside its
+// equipment, the owner's carry entries show this line in that serial
+// position instead. It is a display label for carry entries, in place
+// of a serial — his access does not run through registration numbers.
+export const REGISTRY_OWNER_CARRY_SERIAL_LABEL =
+  'All access allowed — no serial number needed';
 
 export interface RegistryIssuedEquipment {
   id: string;
@@ -881,7 +901,10 @@ export interface RegistryCarriedEquipmentInput {
 // The owner types what he is carrying; the serial is optional; the
 // piece is flagged carried — not permanently assigned — and starts in
 // hand, outside the deactivation/recovery flow (nothing is seized back
-// from the owner; the flow exists for issued gear).
+// from the owner; the flow exists for issued gear). Each add lands on
+// the card immediately and STAYS: the carry entries accumulate on his
+// entry as his standing equipped-with list — the running record of
+// what he is equipped with — not a one-time note.
 //
 // STRUCTURAL GUARD: this is the ONLY way a carry entry is created, and
 // it refuses every entry but the Overall-clearance owner's own — for a

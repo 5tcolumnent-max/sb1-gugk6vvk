@@ -17,6 +17,7 @@ import {
   REGISTRY_EQUIPMENT_CUSTODY,
   REGISTRY_EQUIPMENT_RECOVERY,
   REGISTRY_EQUIPMENT_ASSIGNMENTS,
+  REGISTRY_OWNER_CARRY_SERIAL_LABEL,
   REGISTRY_ACCESS_STATES,
   REGISTRY_GROUPS,
   REGISTRY_GROUP_ORDER,
@@ -90,9 +91,13 @@ const RECOVERY_CHIP_STYLES: Record<RegistryEquipmentRecoveryState, string> = {
 // sector; nothing is permanently assigned to him, he types what is
 // with him, and the serial step is skipped for him only, because he
 // grabs whatever is free. Carried pieces render apart from assigned
-// equipment, under their own heading with a Carried chip, and a
-// missing serial on them is normal — never shown as a gap. Everyone
-// else's card is unchanged: assigned equipment, serial required.
+// equipment as his standing EQUIPPED-WITH list — every add lands on
+// the card and stays — under their own heading with a Carried chip;
+// in the serial position they carry the standing line "All access
+// allowed — no serial number needed" (REGISTRY_OWNER_CARRY_SERIAL_LABEL),
+// so a missing serial on them is normal — never shown as a gap.
+// Everyone else's card is unchanged: assigned equipment, serial
+// required, serial shown.
 export default function RegistryPanel({
   entries,
 }: {
@@ -448,11 +453,12 @@ function RegistryFaceCard({ entry }: { entry: RegistryEntry }) {
       {carriedPieces.length > 0 && (
         <div className="mt-3">
           <p className="text-[10px] text-slate-500 uppercase tracking-wider">
-            Carried by the owner — not permanently assigned
+            Equipped with — the owner’s carry list
           </p>
           <p className="text-[10px] text-slate-500 leading-snug mt-0.5">
-            Level Four: the owner picks up whatever is free — typed in,
-            no serial step, nothing permanently his.
+            His standing list, saved on the card: every piece he adds
+            lands here and stays — what he is equipped with. Level Four:
+            he picks up whatever is free, nothing permanently assigned.
           </p>
           <ul className="mt-1 space-y-1">
             {carriedPieces.map((piece) => (
@@ -468,11 +474,15 @@ function RegistryFaceCard({ entry }: { entry: RegistryEntry }) {
                     : ''}
                 </span>
                 <span className="flex items-baseline gap-1.5 shrink-0">
-                  {piece.serialNumber ? (
-                    <span className="font-mono text-[10px] text-slate-400">
-                      {piece.serialNumber}
-                    </span>
-                  ) : null}
+                  <span className="text-[10px] text-slate-400">
+                    {REGISTRY_OWNER_CARRY_SERIAL_LABEL}
+                    {piece.serialNumber ? (
+                      <span className="font-mono">
+                        {' '}
+                        · {piece.serialNumber}
+                      </span>
+                    ) : null}
+                  </span>
                   <span className="text-[9px] font-semibold border rounded-full px-1.5 py-px text-sky-300 bg-sky-400/10 border-sky-400/30">
                     {REGISTRY_EQUIPMENT_ASSIGNMENTS.carried.label}
                   </span>
