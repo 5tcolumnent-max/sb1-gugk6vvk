@@ -10,6 +10,7 @@ import {
   REGISTRY_CLEARANCES,
   REGISTRY_CLEARANCE_ORDER,
   REGISTRY_FINGER_SPOTS,
+  REGISTRY_EQUIPMENT_KINDS,
   REGISTRY_ID_ACTIVATION,
   REGISTRY_STATUSES,
   REGISTRY_STATUS_REASONS,
@@ -162,6 +163,11 @@ function RegistryFaceCard({ entry }: { entry: RegistryEntry }) {
               {idActivation.description}
             </p>
           )}
+          {entry.classification && (
+            <p className="text-[11px] text-slate-300 mt-1.5">
+              Classification: {entry.classification}
+            </p>
+          )}
           {entry.status === 'hired' && entry.jobTitle && (
             <p className="text-[11px] text-slate-300 mt-1.5 flex items-center gap-1">
               <Briefcase className="w-3 h-3 text-slate-500 shrink-0" />
@@ -247,6 +253,33 @@ function RegistryFaceCard({ entry }: { entry: RegistryEntry }) {
           </span>
         </p>
       )}
+      {entry.issuedEquipment.length > 0 && (
+        <div className="mt-3">
+          <p className="text-[10px] text-slate-500 uppercase tracking-wider">
+            Issued equipment — corporation property
+          </p>
+          <ul className="mt-1 space-y-1">
+            {entry.issuedEquipment.map((piece) => (
+              <li
+                key={piece.id}
+                className="text-[11px] text-slate-300 leading-snug flex items-baseline justify-between gap-2"
+              >
+                <span>
+                  {REGISTRY_EQUIPMENT_KINDS[piece.kind].label}
+                  {piece.name &&
+                  piece.name !== REGISTRY_EQUIPMENT_KINDS[piece.kind].label
+                    ? ` — ${piece.name}`
+                    : ''}
+                </span>
+                <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                  {piece.serialNumber || 'no number recorded'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {entry.scans.length > 0 && (
         <div className="mt-2">
           {entry.scans.map((scan) => (

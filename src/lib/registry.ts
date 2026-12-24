@@ -223,6 +223,42 @@ export const REGISTRY_ID_ACTIVATION: Record<
 // activation happens implicitly — issuing an ID never activates it.
 export const DEFAULT_ID_ACTIVATION: RegistryIdActivation = 'inactive';
 
+// Issued equipment (Flip, Dec 24, 2026): the equipment handed to a person
+// under their classification — taser, their primary weapon, handcuffs,
+// radio, whatever they hold — is CORPORATION property, issued to the
+// person and owned by the corporation. Every piece is registered on the
+// person's record with its numbers: the serial number, whatever
+// identifying numbers are on it. Issued to the person; owned by the
+// corporation; on the record.
+export type RegistryEquipmentKind =
+  | 'taser'
+  | 'primary_weapon'
+  | 'handcuffs'
+  | 'radio'
+  | 'other';
+
+export const REGISTRY_EQUIPMENT_KINDS: Record<
+  RegistryEquipmentKind,
+  { kind: RegistryEquipmentKind; label: string }
+> = {
+  taser: { kind: 'taser', label: 'Taser' },
+  primary_weapon: { kind: 'primary_weapon', label: 'Primary weapon' },
+  handcuffs: { kind: 'handcuffs', label: 'Handcuffs' },
+  radio: { kind: 'radio', label: 'Radio' },
+  other: { kind: 'other', label: 'Other equipment' },
+};
+
+export interface RegistryIssuedEquipment {
+  id: string;
+  kind: RegistryEquipmentKind;
+  /** The equipment's name/type as recorded (e.g. the specific model). */
+  name: string;
+  /** Serial / identifying number on the piece. Every piece is registered
+   *  by its numbers — an entry without one is flagged by validation. */
+  serialNumber: string;
+  issuedAt?: string | null;
+}
+
 // A photograph of something the person in question has, labeled with what
 // it is and what the person claims it is. The camera records only what it
 // can see; a chip or magnetic stripe needs reader hardware, not a camera.
@@ -258,6 +294,12 @@ export interface RegistryEntry {
   idActivation: RegistryIdActivation;
   /** When the owner activated the ID, once active. */
   idActivatedAt?: string | null;
+  /** The person's classification (e.g. "Security"). Shown on the entry
+   *  and as a line on the face card. Empty when none is assigned. */
+  classification: string;
+  /** Corporation equipment issued to this person, each piece registered
+   *  with its serial/identifying number. */
+  issuedEquipment: RegistryIssuedEquipment[];
   /** Hired entries: the person's job or position. */
   jobTitle: string;
   /** Hired entries: the description of their duty. */
@@ -321,6 +363,13 @@ export function validateRegistryEntry(entry: RegistryEntry): string[] {
     entry.status !== 'quarantined'
   ) {
     issues.push('A status reason belongs only to a Contained or Quarantined entry.');
+  }
+  for (const piece of entry.issuedEquipment) {
+    if (!piece.serialNumber.trim()) {
+      issues.push(
+        `Issued equipment without its serial/identifying number (${piece.name || REGISTRY_EQUIPMENT_KINDS[piece.kind].label}) — every issued piece is registered by its numbers.`,
+      );
+    }
   }
   return issues;
 }
