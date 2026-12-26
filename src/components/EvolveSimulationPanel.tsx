@@ -21,15 +21,17 @@ import {
   createSimulation,
   simLockEngagementOrder,
   simLockStatuses,
+  SIM_ANIM_STEP_MS,
   simAnimAdvance,
   simAnimDisplayState,
   simAnimPose,
   simReset,
+  simResetPlayback,
   simResetToBeforeStep,
-  simRunAll,
-  simRunBack,
+  simRunAllPlayback,
   simSpinAvailable,
   simSpinNext,
+  simTurntableAvailable,
   SIM_SPIN_LABELS,
   simStepBack,
   simStepForward,
@@ -155,9 +157,10 @@ function FormBoard({ form, title }: { form: SimForm; title: string }) {
 // simAnimPose, and the telemetry strip renders simAnimDisplayState —
 // the step the figure is currently showing. The simulation state stays
 // the source of truth; the animation only interpolates the display and
-// always settles exactly on the true state. At the finished moto form
-// a turntable offers drawn front / back / other-side views from the
-// design record — schematics, not a 3D model. Labeled SIMULATION;
+// always settles exactly on the true state. A turntable offers drawn
+// front / back / other-side views of the CURRENT state at every step,
+// rendered from the same pose — schematics, not a 3D model — and the
+// chosen view is kept while the steps change. Labeled SIMULATION;
 // nothing here is live telemetry.
 // ---------------------------------------------------------------------------
 
@@ -334,97 +337,251 @@ function SideFigure({
 }
 
 // Turntable front view — drawn from the design record (blueprint
-// package, Dec 26, 2026): the moto form seen from the front. The 14 in
-// front wheel centered, the fork up to the steering head, the forearms
-// out as the bars with an item 95 mirror on each arm, the item 86
-// pedals low at the center, forward of the seat. Schematic only.
-function MotoFrontView() {
+// package, Dec 26, 2026), rendered for the CURRENT state from the
+// same pose the side view uses, so it can be watched at every step
+// (Flip's turntable-at-every-state ruling, Dec 26, 2026). At rest it
+// is the biped's front: the red front plate with the phone dock
+// window centered and the fingerprint in the middle, the head above
+// it, arms at the sides, legs standing. Each step's change shows as
+// far as the pose carries it — arms fold (Step 1), head tucks
+// (Step 2), legs fold (Step 3), the torso tips toward the viewer
+// (Step 4, drawn as a foreshortening squash), the fork and 14 in
+// front wheel deploy (Step 5) with the forearms out as the bars, an
+// item 95 mirror on each arm, and the item 86 pedals low at the
+// center, forward of the seat. At the finished form this is the moto
+// front the record draws. Schematic only — not a 3D model.
+function MotoFrontView({ pose }: { pose: SimAnimPose }) {
+  const op = (v: number) => ({
+    opacity: Math.min(1, Math.max(0, v)),
+  });
+  const tip = pose.torsoTipDeg / 90;
   return (
     <svg
       viewBox="0 0 340 210"
       className="mt-2 w-full"
       role="img"
-      aria-label="Evolve turntable — front view, schematic"
+      aria-label="Evolve turntable — front view of the current state, schematic"
     >
       <line x1="16" y1="186" x2="324" y2="186" stroke="#475569" strokeWidth="2" />
+
+      {/* seat — from the front it peeks behind the steering head (Step 8) */}
+      <g style={op(pose.seat)}>
+        <rect x="144" y="48" width="52" height="6" rx="2" fill="#334155" stroke="#94a3b8" strokeWidth="1" />
+      </g>
+
+      {/* legs — standing, then folded up (Step 3) */}
+      <g style={op(1 - pose.legsFold)}>
+        <polyline points="156,122 154,182" fill="none" stroke="#e2e8f0" strokeWidth="7" strokeLinecap="round" />
+        <polyline points="184,122 186,182" fill="none" stroke="#e2e8f0" strokeWidth="7" strokeLinecap="round" />
+        <line x1="145" y1="184" x2="163" y2="184" stroke="#e2e8f0" strokeWidth="3.5" strokeLinecap="round" />
+        <line x1="177" y1="184" x2="195" y2="184" stroke="#e2e8f0" strokeWidth="3.5" strokeLinecap="round" />
+      </g>
+      <g style={op(pose.legsFold)}>
+        <polyline points="156,122 140,140 158,148" fill="none" stroke="#e2e8f0" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
+        <polyline points="184,122 200,140 182,148" fill="none" stroke="#e2e8f0" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
+      </g>
+
+      {/* pillars — down between Step 0 and Step 9 */}
+      <g style={op(pose.pillarsDown)}>
+        <line x1="148" y1="120" x2="128" y2="184" stroke="#94a3b8" strokeWidth="4" strokeLinecap="round" />
+        <line x1="192" y1="120" x2="212" y2="184" stroke="#94a3b8" strokeWidth="4" strokeLinecap="round" />
+      </g>
+
+      {/* front wheel + fork (Step 5) */}
+      <g style={op(pose.front)}>
+        <circle cx="170" cy="158" r="28" fill="none" stroke="#e2e8f0" strokeWidth="5" />
+        <circle cx="170" cy="158" r="5" fill="#94a3b8" />
+        <line x1="163" y1="134" x2="156" y2="94" stroke="#e2e8f0" strokeWidth="4" strokeLinecap="round" />
+        <line x1="177" y1="134" x2="184" y2="94" stroke="#e2e8f0" strokeWidth="4" strokeLinecap="round" />
+        <text x="170" y="205" textAnchor="middle" fontSize="9" fill="#94a3b8">
+          14 in — front
+        </text>
+      </g>
+
       {/* pedals — item 86 crank set, low at center behind the wheel */}
-      <line x1="170" y1="150" x2="157" y2="159" stroke="#94a3b8" strokeWidth="3" strokeLinecap="round" />
-      <line x1="170" y1="150" x2="183" y2="141" stroke="#94a3b8" strokeWidth="3" strokeLinecap="round" />
-      <line x1="150" y1="159" x2="163" y2="159" stroke="#94a3b8" strokeWidth="3.5" strokeLinecap="round" />
-      <line x1="177" y1="141" x2="190" y2="141" stroke="#94a3b8" strokeWidth="3.5" strokeLinecap="round" />
-      <circle cx="170" cy="150" r="8" fill="none" stroke="#94a3b8" strokeWidth="2.5" />
-      {/* front wheel — 14 in */}
-      <circle cx="170" cy="158" r="28" fill="none" stroke="#e2e8f0" strokeWidth="5" />
-      <circle cx="170" cy="158" r="5" fill="#94a3b8" />
-      {/* fork */}
-      <line x1="163" y1="134" x2="156" y2="94" stroke="#e2e8f0" strokeWidth="4" strokeLinecap="round" />
-      <line x1="177" y1="134" x2="184" y2="94" stroke="#e2e8f0" strokeWidth="4" strokeLinecap="round" />
-      {/* the bars — forearms out to the grips, mirrors on the arms */}
-      <polyline points="158,97 126,104 102,110" fill="none" stroke="#e2e8f0" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
-      <polyline points="182,97 214,104 238,110" fill="none" stroke="#e2e8f0" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
-      <line x1="100" y1="103" x2="100" y2="117" stroke="#e2e8f0" strokeWidth="4" strokeLinecap="round" />
-      <line x1="240" y1="103" x2="240" y2="117" stroke="#e2e8f0" strokeWidth="4" strokeLinecap="round" />
-      <line x1="114" y1="105" x2="108" y2="87" stroke="#94a3b8" strokeWidth="2.5" strokeLinecap="round" />
-      <ellipse cx="106" cy="82" rx="6" ry="8" fill="#991b1b" stroke="#fca5a5" strokeWidth="1.5" />
-      <line x1="226" y1="105" x2="232" y2="87" stroke="#94a3b8" strokeWidth="2.5" strokeLinecap="round" />
-      <ellipse cx="234" cy="82" rx="6" ry="8" fill="#991b1b" stroke="#fca5a5" strokeWidth="1.5" />
-      {/* tucked head — the docked phone at the steering head */}
-      <rect x="150" y="56" width="40" height="32" rx="4" fill="#0f172a" stroke="#e2e8f0" strokeWidth="2" />
-      <line x1="160" y1="73" x2="180" y2="73" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" />
-      <text x="36" y="78" fontSize="8.5" fill="#94a3b8">
-        mirror — item 95
-      </text>
-      <text x="30" y="134" fontSize="8.5" fill="#94a3b8">
-        forearms = the bars
-      </text>
-      <text x="200" y="170" fontSize="8.5" fill="#94a3b8">
-        pedals — item 86
-      </text>
-      <text x="170" y="205" textAnchor="middle" fontSize="9" fill="#94a3b8">
-        14 in — front
-      </text>
+      <g style={op(pose.pedals)}>
+        <line x1="170" y1="150" x2="157" y2="159" stroke="#94a3b8" strokeWidth="3" strokeLinecap="round" />
+        <line x1="170" y1="150" x2="183" y2="141" stroke="#94a3b8" strokeWidth="3" strokeLinecap="round" />
+        <line x1="150" y1="159" x2="163" y2="159" stroke="#94a3b8" strokeWidth="3.5" strokeLinecap="round" />
+        <line x1="177" y1="141" x2="190" y2="141" stroke="#94a3b8" strokeWidth="3.5" strokeLinecap="round" />
+        <circle cx="170" cy="150" r="8" fill="none" stroke="#94a3b8" strokeWidth="2.5" />
+        <text x="200" y="170" fontSize="8.5" fill="#94a3b8">
+          pedals — item 86
+        </text>
+      </g>
+
+      {/* torso group — red front plate, head, hanging/folded arms.
+          The Step 4 tip pitches the torso toward the front viewer;
+          in a flat front elevation that reads as foreshortening, so
+          the group squashes vertically toward the pelvis pivot as
+          the tip angle grows. */}
+      <g
+        style={{
+          transform:
+            'scale(1, ' + (1 - 0.42 * tip).toFixed(3) + ')',
+          transformOrigin: '170px 124px',
+          transformBox: 'view-box',
+        }}
+      >
+        {/* head — up, then tucked (Step 2) */}
+        <g style={op(1 - pose.headTuck)}>
+          <rect x="157" y="29" width="26" height="27" rx="4" fill="#0f172a" stroke="#e2e8f0" strokeWidth="2" />
+          <line x1="163" y1="43" x2="177" y2="43" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" />
+        </g>
+        <g style={op(pose.headTuck)}>
+          <rect x="151" y="42" width="38" height="15" rx="4" fill="#0f172a" stroke="#e2e8f0" strokeWidth="2" />
+        </g>
+        {/* arms hanging at the sides (rest) */}
+        <g style={op(pose.armsHang)}>
+          <polyline points="134,68 129,106" fill="none" stroke="#e2e8f0" strokeWidth="6" strokeLinecap="round" />
+          <polyline points="206,68 211,106" fill="none" stroke="#e2e8f0" strokeWidth="6" strokeLinecap="round" />
+        </g>
+        {/* the red front plate — phone dock window centered,
+            fingerprint in the middle (blueprint record) */}
+        <rect x="136" y="60" width="68" height="62" rx="4" fill="#991b1b" stroke="#e2e8f0" strokeWidth="2" />
+        <rect x="155" y="68" width="30" height="34" rx="3" fill="#0f172a" stroke="#94a3b8" strokeWidth="1.5" />
+        <line x1="163" y1="86" x2="177" y2="86" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" />
+        <circle cx="170" cy="112" r="5.5" fill="none" stroke="#fecaca" strokeWidth="1.5" />
+        <circle cx="170" cy="112" r="2.5" fill="none" stroke="#fecaca" strokeWidth="1" />
+        {/* arms folded across the plate (Step 1) */}
+        <g style={op(pose.armsFold)}>
+          <polyline points="140,74 198,102" fill="none" stroke="#e2e8f0" strokeWidth="5" strokeLinecap="round" />
+          <polyline points="200,74 142,102" fill="none" stroke="#e2e8f0" strokeWidth="5" strokeLinecap="round" />
+        </g>
+      </g>
+      <g style={op(1 - tip)}>
+        <text x="170" y="18" textAnchor="middle" fontSize="8.5" fill="#94a3b8">
+          front plate — phone dock + fingerprint
+        </text>
+      </g>
+
+      {/* the bars — forearms out to the grips, mirrors on the arms (Step 5) */}
+      <g style={op(pose.armsBar)}>
+        <polyline points="158,97 126,104 102,110" fill="none" stroke="#e2e8f0" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+        <polyline points="182,97 214,104 238,110" fill="none" stroke="#e2e8f0" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+        <line x1="100" y1="103" x2="100" y2="117" stroke="#e2e8f0" strokeWidth="4" strokeLinecap="round" />
+        <line x1="240" y1="103" x2="240" y2="117" stroke="#e2e8f0" strokeWidth="4" strokeLinecap="round" />
+        <line x1="114" y1="105" x2="108" y2="87" stroke="#94a3b8" strokeWidth="2.5" strokeLinecap="round" />
+        <ellipse cx="106" cy="82" rx="6" ry="8" fill="#991b1b" stroke="#fca5a5" strokeWidth="1.5" />
+        <line x1="226" y1="105" x2="232" y2="87" stroke="#94a3b8" strokeWidth="2.5" strokeLinecap="round" />
+        <ellipse cx="234" cy="82" rx="6" ry="8" fill="#991b1b" stroke="#fca5a5" strokeWidth="1.5" />
+        <text x="36" y="78" fontSize="8.5" fill="#94a3b8">
+          mirror — item 95
+        </text>
+        <text x="30" y="134" fontSize="8.5" fill="#94a3b8">
+          forearms = the bars
+        </text>
+      </g>
     </svg>
   );
 }
 
-// Turntable back view — drawn from the design record: the moto form
-// seen from behind. The 12 in rear wheel centered, the seat above it,
-// the SKERI taillight under the seat, and the black back structure —
-// 21 in wide, the widest surface on the unit — as the broad panel
-// above. Schematic only.
-function MotoBackView() {
+// Turntable back view — drawn from the design record, rendered for
+// the CURRENT state from the same pose the side view uses (Flip's
+// turntable-at-every-state ruling, Dec 26, 2026). At every state the
+// back is dominated by the black back structure — 21 in wide, the
+// widest surface on the unit. What changes with the steps, as far as
+// the pose carries it: pillars (Steps 0/9), the head above the panel
+// until it tucks (Step 2), legs standing then folded (Step 3), the
+// torso tip as the same foreshortening squash the front view uses
+// (Step 4), the SKERI taillight with the street kit (Step 5), the
+// 12 in rear wheel (Step 6), the chain run (Step 7), the seat
+// (Step 8). The folded arms and the bars are on the chest/front —
+// from directly behind they are behind the back structure, so this
+// view honestly does not draw them. Schematic only.
+function MotoBackView({ pose }: { pose: SimAnimPose }) {
+  const op = (v: number) => ({
+    opacity: Math.min(1, Math.max(0, v)),
+  });
+  const tip = pose.torsoTipDeg / 90;
   return (
     <svg
       viewBox="0 0 340 210"
       className="mt-2 w-full"
       role="img"
-      aria-label="Evolve turntable — back view, schematic"
+      aria-label="Evolve turntable — back view of the current state, schematic"
     >
       <line x1="16" y1="186" x2="324" y2="186" stroke="#475569" strokeWidth="2" />
-      {/* black back structure — 21 in wide (shell stock) */}
-      <rect x="78" y="28" width="184" height="70" rx="4" fill="#111827" stroke="#94a3b8" strokeWidth="2" />
-      <line x1="178" y1="38" x2="208" y2="88" stroke="#334155" strokeWidth="3" />
-      <line x1="200" y1="38" x2="230" y2="88" stroke="#334155" strokeWidth="3" />
-      <line x1="222" y1="38" x2="252" y2="88" stroke="#334155" strokeWidth="3" />
-      <text x="170" y="20" textAnchor="middle" fontSize="9" fill="#94a3b8">
+      <text x="170" y="14" textAnchor="middle" fontSize="9" fill="#94a3b8">
         black back structure — 21 in
       </text>
-      {/* seat */}
-      <polygon points="138,102 202,102 206,114 134,114" fill="#334155" stroke="#e2e8f0" strokeWidth="1.5" />
-      {/* SKERI taillight — rides again in the street kit */}
-      <rect x="160" y="118" width="20" height="5" rx="2" fill="#ef4444" />
-      <text x="188" y="124" fontSize="8.5" fill="#94a3b8">
-        taillight — SKERI
-      </text>
-      {/* chain run to the rear hub */}
-      <line x1="188" y1="116" x2="188" y2="154" stroke="#94a3b8" strokeWidth="2.5" />
-      <circle cx="188" cy="162" r="6" fill="none" stroke="#e2e8f0" strokeWidth="2.5" />
-      {/* rear wheel — 12 in */}
-      <circle cx="170" cy="162" r="24" fill="none" stroke="#e2e8f0" strokeWidth="5" />
-      <circle cx="170" cy="162" r="5" fill="#94a3b8" />
-      <text x="170" y="205" textAnchor="middle" fontSize="9" fill="#94a3b8">
-        12 in — rear
-      </text>
+
+      {/* legs — standing, then folded up (Step 3) */}
+      <g style={op(1 - pose.legsFold)}>
+        <polyline points="156,122 154,182" fill="none" stroke="#e2e8f0" strokeWidth="7" strokeLinecap="round" />
+        <polyline points="184,122 186,182" fill="none" stroke="#e2e8f0" strokeWidth="7" strokeLinecap="round" />
+        <line x1="145" y1="184" x2="163" y2="184" stroke="#e2e8f0" strokeWidth="3.5" strokeLinecap="round" />
+        <line x1="177" y1="184" x2="195" y2="184" stroke="#e2e8f0" strokeWidth="3.5" strokeLinecap="round" />
+      </g>
+      <g style={op(pose.legsFold)}>
+        <polyline points="156,122 140,140 158,148" fill="none" stroke="#e2e8f0" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
+        <polyline points="184,122 200,140 182,148" fill="none" stroke="#e2e8f0" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
+      </g>
+
+      {/* pillars — down between Step 0 and Step 9 */}
+      <g style={op(pose.pillarsDown)}>
+        <line x1="148" y1="120" x2="128" y2="184" stroke="#94a3b8" strokeWidth="4" strokeLinecap="round" />
+        <line x1="192" y1="120" x2="212" y2="184" stroke="#94a3b8" strokeWidth="4" strokeLinecap="round" />
+      </g>
+
+      {/* rear wheel — 12 in (Step 6) */}
+      <g style={op(pose.rear)}>
+        <circle cx="170" cy="162" r="24" fill="none" stroke="#e2e8f0" strokeWidth="5" />
+        <circle cx="170" cy="162" r="5" fill="#94a3b8" />
+        <text x="170" y="205" textAnchor="middle" fontSize="9" fill="#94a3b8">
+          12 in — rear
+        </text>
+      </g>
+
+      {/* chain run to the rear hub (Step 7) */}
+      <g style={op(pose.chain)}>
+        <line x1="188" y1="116" x2="188" y2="154" stroke="#94a3b8" strokeWidth="2.5" />
+        <circle cx="188" cy="162" r="6" fill="none" stroke="#e2e8f0" strokeWidth="2.5" />
+      </g>
+
+      {/* seat (Step 8) */}
+      <g style={op(pose.seat)}>
+        <polygon points="138,102 202,102 206,114 134,114" fill="#334155" stroke="#e2e8f0" strokeWidth="1.5" />
+      </g>
+
+      {/* SKERI taillight — rides again in the street kit (Step 5) */}
+      <g style={op(pose.front)}>
+        <rect x="160" y="118" width="20" height="5" rx="2" fill="#ef4444" />
+        <text x="188" y="124" fontSize="8.5" fill="#94a3b8">
+          taillight — SKERI
+        </text>
+      </g>
+
+      {/* torso group — the back structure, the head above it, the
+          arms at its sides; squashes with the Step 4 tip exactly as
+          the front view does (one pose, every view). */}
+      <g
+        style={{
+          transform:
+            'scale(1, ' + (1 - 0.42 * tip).toFixed(3) + ')',
+          transformOrigin: '170px 124px',
+          transformBox: 'view-box',
+        }}
+      >
+        {/* head from behind — up, then tucked (Step 2) */}
+        <g style={op(1 - pose.headTuck)}>
+          <rect x="157" y="16" width="26" height="24" rx="4" fill="#0f172a" stroke="#e2e8f0" strokeWidth="2" />
+        </g>
+        <g style={op(pose.headTuck)}>
+          <rect x="151" y="30" width="38" height="13" rx="4" fill="#0f172a" stroke="#e2e8f0" strokeWidth="2" />
+        </g>
+        {/* black back structure — 21 in wide (shell stock) */}
+        <rect x="78" y="44" width="184" height="60" rx="4" fill="#111827" stroke="#94a3b8" strokeWidth="2" />
+        <line x1="178" y1="54" x2="208" y2="94" stroke="#334155" strokeWidth="3" />
+        <line x1="200" y1="54" x2="230" y2="94" stroke="#334155" strokeWidth="3" />
+        <line x1="222" y1="54" x2="252" y2="94" stroke="#334155" strokeWidth="3" />
+        {/* arms hanging at the structure's sides (rest) — at Step 1
+            they fold onto the chest, out of this view's sight */}
+        <g style={op(pose.armsHang)}>
+          <polyline points="74,54 68,94" fill="none" stroke="#e2e8f0" strokeWidth="6" strokeLinecap="round" />
+          <polyline points="266,54 272,94" fill="none" stroke="#e2e8f0" strokeWidth="6" strokeLinecap="round" />
+        </g>
+      </g>
     </svg>
   );
 }
@@ -481,24 +638,22 @@ function EvolveVisual({
 
   const pose = simAnimPose(progress);
   const v = simVisualState(simAnimDisplayState(sim, progress));
-  const settled = progress.every(
-    (val, i) => val === (i < sim.appliedSteps.length ? 1 : 0),
-  );
 
-  // Turntable — drawn views of the finished moto form. Available only
-  // when the model says the form is complete and the figure has
-  // settled on it; stepping away from the completed form exits back
-  // to the side view the model dictates.
+  // Turntable — drawn views of the CURRENT state, at every state
+  // (Flip's ruling, Dec 26, 2026). Availability is the model's own
+  // answer — simTurntableAvailable, true at every applied-steps
+  // state — and never the animation's private progress: the first
+  // build also required the figure to have "settled," a
+  // display-internal flag that left the Spin buttons locked at the
+  // completed form after an instant full run. The chosen view is
+  // kept while the steps change: stepping forward, back, or
+  // resetting re-renders the new state in the view Flip picked, and
+  // a full run can be watched from a turned view. simSpinAvailable
+  // still names the completed form, for the caption below.
   const [spinView, setSpinView] = useState<SimSpinView>('side');
   const [spinning, setSpinning] = useState(false);
   const spinOk = simSpinAvailable(sim);
-  const canSpin = spinOk && settled;
-  useEffect(() => {
-    if (!spinOk) {
-      setSpinView('side');
-      setSpinning(false);
-    }
-  }, [spinOk]);
+  const canSpin = simTurntableAvailable(sim);
   useEffect(() => {
     if (!spinning || !canSpin) return;
     const id = setInterval(
@@ -507,7 +662,7 @@ function EvolveVisual({
     );
     return () => clearInterval(id);
   }, [spinning, canSpin]);
-  const view: SimSpinView = spinOk ? spinView : 'side';
+  const view: SimSpinView = spinView;
 
   const phaseText =
     v.phase === 'biped'
@@ -530,21 +685,22 @@ function EvolveVisual({
         Side-view schematic of the design record — the blueprint taking
         place as the steps apply, animated: the figure moves through
         each step, one piece at a time, and the telemetry below follows
-        the step being shown. At the finished moto form the turntable
-        spins it through drawn front, back and other-side views from
-        the design record. It renders the simulation state only: not
-        the body, not live telemetry, not a 3D model.
+        the step being shown. At any point — standing, mid-fold, or
+        finished — the turntable turns it through drawn front, back
+        and other-side views of that same state, and the view you pick
+        stays picked while the steps change. It renders the simulation
+        state only: not the body, not live telemetry, not a 3D model.
       </p>
 
       {view === 'front' ? (
-        <MotoFrontView />
+        <MotoFrontView pose={pose} />
       ) : view === 'back' ? (
-        <MotoBackView />
+        <MotoBackView pose={pose} />
       ) : (
         <SideFigure pose={pose} mirror={view === 'other-side'} />
       )}
 
-      {/* Turntable controls — drawn views of the completed form. */}
+      {/* Turntable controls — drawn views of the current state, at every state. */}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
           Turntable — drawn views, not a 3D model
@@ -572,9 +728,9 @@ function EvolveVisual({
         </button>
         <span className="text-xs text-slate-400">
           View: {SIM_SPIN_LABELS[view]}
-          {canSpin
-            ? ''
-            : ' — the turntable unlocks at the finished moto form'}
+          {spinOk
+            ? ' — the finished moto form'
+            : ' — the form as it stands at this step'}
         </span>
       </div>
 
@@ -714,6 +870,52 @@ export default function EvolveSimulationPanel() {
   const [sim, setSim] = useState<EvolveSimulationState>(() =>
     createSimulation(),
   );
+
+  // Run playback (Flip's phone-test fix, Dec 26, 2026). A full run
+  // and a full unwind no longer replace the state in one jump: the
+  // model's playback helpers (simRunAllPlayback / simResetPlayback)
+  // deal the run out as the sequence of true states on the way, and
+  // this panel applies the first at once and one more per
+  // SIM_ANIM_STEP_MS — so position, locks, log, telemetry and figure
+  // all walk through the run in sequence and land exactly on the end
+  // state (simRunAll's for a run; the zero state for a reset). Any
+  // other control press cancels the playback and acts on the state
+  // currently shown, which is always a true model state.
+  const [playback, setPlayback] = useState<EvolveSimulationState[]>([]);
+  const playbackRef = useRef<EvolveSimulationState[]>([]);
+  const startPlayback = (states: EvolveSimulationState[]) => {
+    if (states.length === 0) return;
+    const [first, ...rest] = states;
+    setSim(first);
+    playbackRef.current = rest;
+    setPlayback(rest);
+  };
+  const cancelPlayback = () => {
+    playbackRef.current = [];
+    setPlayback([]);
+  };
+  const applyNow = (
+    fn: (s: EvolveSimulationState) => EvolveSimulationState,
+  ) => {
+    cancelPlayback();
+    setSim(fn);
+  };
+  const playing = playback.length > 0;
+  useEffect(() => {
+    if (!playing) return;
+    const id = setInterval(() => {
+      const [next, ...rest] = playbackRef.current;
+      if (next === undefined) {
+        cancelPlayback();
+        return;
+      }
+      playbackRef.current = rest;
+      setPlayback(rest);
+      setSim(next);
+    }, SIM_ANIM_STEP_MS);
+    return () => clearInterval(id);
+  }, [playing]);
+
   const lockStatuses = simLockStatuses(sim);
   const engagedOrder = simLockEngagementOrder(sim);
   const report = simulationReport(sim);
@@ -771,7 +973,7 @@ export default function EvolveSimulationPanel() {
         <div className="mt-2 flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => setSim((s) => simStepForward(s))}
+            onClick={() => applyNow((s) => simStepForward(s))}
             disabled={nextStep === null}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-100 bg-slate-700/60 hover:bg-slate-700 border border-slate-600/60 rounded-lg px-3 py-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
           >
@@ -782,7 +984,7 @@ export default function EvolveSimulationPanel() {
           </button>
           <button
             type="button"
-            onClick={() => setSim((s) => simRunAll(s))}
+            onClick={() => startPlayback(simRunAllPlayback(sim))}
             disabled={nextStep === null}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-100 bg-slate-700/60 hover:bg-slate-700 border border-slate-600/60 rounded-lg px-3 py-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
           >
@@ -791,7 +993,7 @@ export default function EvolveSimulationPanel() {
           </button>
           <button
             type="button"
-            onClick={() => setSim((s) => simStepBack(s))}
+            onClick={() => applyNow((s) => simStepBack(s))}
             disabled={sim.appliedSteps.length === 0}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-100 bg-slate-700/60 hover:bg-slate-700 border border-slate-600/60 rounded-lg px-3 py-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
           >
@@ -800,7 +1002,7 @@ export default function EvolveSimulationPanel() {
           </button>
           <button
             type="button"
-            onClick={() => setSim((s) => simRunBack(s))}
+            onClick={() => startPlayback(simResetPlayback(sim))}
             disabled={sim.appliedSteps.length === 0}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-100 bg-slate-700/60 hover:bg-slate-700 border border-slate-600/60 rounded-lg px-3 py-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
           >
@@ -810,7 +1012,7 @@ export default function EvolveSimulationPanel() {
           <button
             type="button"
             aria-label="Evolve — run full simulation"
-            onClick={() => setSim((s) => simRunAll(s))}
+            onClick={() => startPlayback(simRunAllPlayback(sim))}
             disabled={nextStep === null}
             className="inline-flex items-center gap-2 text-sm font-bold tracking-wide text-amber-200 bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/40 rounded-lg px-3 py-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
           >
@@ -821,7 +1023,14 @@ export default function EvolveSimulationPanel() {
           </button>
           <button
             type="button"
-            onClick={() => setSim(simReset())}
+            onClick={() => {
+              const queue = simResetPlayback(sim);
+              if (queue.length > 0) startPlayback(queue);
+              else {
+                cancelPlayback();
+                setSim(simReset());
+              }
+            }}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300 bg-transparent hover:bg-slate-700/40 border border-slate-600/60 rounded-lg px-3 py-1.5"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -851,7 +1060,7 @@ export default function EvolveSimulationPanel() {
       <EvolveVisual
         sim={sim}
         onResetStep={(stepNo) =>
-          setSim((s) => simResetToBeforeStep(s, stepNo))
+          applyNow((s) => simResetToBeforeStep(s, stepNo))
         }
       />
 

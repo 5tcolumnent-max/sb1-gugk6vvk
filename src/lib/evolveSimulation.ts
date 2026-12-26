@@ -1220,8 +1220,14 @@ export function simVisualState(
 // interrupting it (another control, a per-step reset, Reset
 // simulation) simply retargets the same advance at the true state.
 
-/** Milliseconds the visual spends moving through one step. */
-export const SIM_ANIM_STEP_MS = 550;
+/**
+ * Milliseconds the visual spends moving through one step — also the
+ * panel's run-playback clock: a full run or a full unwind applies one
+ * step per this many milliseconds (≈14 s for all ten). Flip's
+ * phone-test ruling, Dec 26, 2026: the original 550 ms read as
+ * "super fast" on his phone.
+ */
+export const SIM_ANIM_STEP_MS = 1400;
 
 function animEase(t: number): number {
   const x = Math.min(1, Math.max(0, t));
@@ -1404,18 +1410,21 @@ export function simAnimDisplayState(
 // Turntable — drawn views of the finished moto form (Flip, Dec 26, 2026)
 // ---------------------------------------------------------------------------
 //
-// Once the run completes, Flip wants to spin the finished figure and
-// inspect it from all sides. The views are DRAWN schematics from the
-// design record (blueprint package, Dec 26, 2026) — side, front, back,
-// other side — labeled as simulation views. They are not a 3D model
-// and they invent nothing: front = the 16 in red front plate with the
-// phone dock window centered and the fingerprint in the middle; back =
-// the 21 in black back structure; wheels 14 in front / 12 in rear; the
-// forearms in the bar position with the item 95 mirrors on the arms in
-// every view where the arms show; the item 86 pedals forward of the
-// seat. The turntable exists only at the completed moto form —
-// stepping away from it returns the panel to the side view the model
-// dictates.
+// Flip wants to spin the figure and inspect it from all sides — at
+// ANY point of the sequence, not only once the run completes (his
+// Dec 26, 2026 ruling: before he evolves also, and step by step).
+// The views are DRAWN schematics from the design record (blueprint
+// package, Dec 26, 2026) — side, front, back, other side — labeled
+// as simulation views, rendered for the current state from the same
+// pose the side view uses. They are not a 3D model and they invent
+// nothing: at rest the front is the biped's front — the 16 in red
+// front plate with the phone dock window centered and the
+// fingerprint in the middle — and the back is the 21 in black back
+// structure; at the finished form the views are the moto's: wheels
+// 14 in front / 12 in rear, the forearms in the bar position with
+// the item 95 mirrors on the arms in every view where the arms
+// show, the item 86 pedals forward of the seat. Changing steps
+// keeps the chosen view; it re-renders the new state.
 
 export type SimSpinView = 'side' | 'front' | 'back' | 'other-side';
 
@@ -1434,13 +1443,101 @@ export const SIM_SPIN_LABELS: Record<SimSpinView, string> = {
   'other-side': 'Other side',
 };
 
-/** The turntable is available only at the completed moto form. */
+/**
+ * The completed moto form, as a predicate. (Before Flip's Dec 26,
+ * 2026 turntable ruling this gated the Spin controls; the turntable
+ * now lives at every state — see simTurntableAvailable — and this
+ * remains the model's name for the finished form, which the panel
+ * uses to label what the views are showing.)
+ */
 export function simSpinAvailable(state: EvolveSimulationState): boolean {
   return state.phase === 'moto';
+}
+
+/**
+ * The turntable — drawn front / back / other-side views of the
+ * CURRENT state, plus the Spin auto-cycle — is available at EVERY
+ * state of the sequence: the standing biped form, every intermediate
+ * fold state, and the finished moto form (Flip's ruling, Dec 26,
+ * 2026: "will it spin before he evolves also — and step by step, when
+ * you do it one at a time?"). The views render the same pose the side
+ * view renders, so they exist wherever the side view does. Changing
+ * steps never forces the chosen view back to the side; the view
+ * stays picked and re-renders the new state.
+ */
+export function simTurntableAvailable(
+  state: EvolveSimulationState,
+): boolean {
+  // Every state the model can produce has a pose, and therefore
+  // drawn views. The parameter is the rule's subject, not a gate.
+  return state.appliedSteps.length >= 0;
 }
 
 /** The next turntable view, wrapping back to the side view. */
 export function simSpinNext(view: SimSpinView): SimSpinView {
   const i = SIM_SPIN_VIEWS.indexOf(view);
   return SIM_SPIN_VIEWS[(i + 1) % SIM_SPIN_VIEWS.length];
+}
+
+// ---------------------------------------------------------------------------
+// Run playback — the full run and the full unwind, dealt one step at
+// a time on the animation clock (Flip's phone-test fix, Dec 26, 2026)
+// ---------------------------------------------------------------------------
+//
+// Flip's phone test of the animated visual: pressing EVOLVE landed
+// the finished bike in one jump ("boom it evolves completely"), and
+// Reset jumped back the same way. The cause: simRunAll / simRunBack /
+// simReset each produce the END state in a single call, so a panel
+// that applies them directly shows the finished run instantly —
+// position, locks, log, end-state report and all — and the only thing
+// left to animate was the figure's private display progress chasing
+// a state that had already landed.
+//
+// These helpers return a run as the sequence of states the model's
+// own step functions produce on the way there, so the panel can
+// apply one state per SIM_ANIM_STEP_MS and the whole panel walks
+// through the run in sequence, telemetry following each shown step.
+// Every element is a true model state: the forward sequence's
+// applied steps are the prefixes 0..k in order, and its last element
+// IS simRunAll's end state (the same simStepForward chain simRunAll
+// composes); the unwind sequence's applied steps shrink one step at
+// a time in reverse, and its last element IS simRunBack's end state
+// — the zero state, no steps applied. A playback holds no state of
+// its own: interrupting it just stops dealing, and the panel is left
+// sitting on whichever true state was last applied.
+
+/**
+ * The full Evolve run as a playback: the states produced by applying
+ * simStepForward one step at a time until the sequence completes.
+ * Empty when the state is already fully evolved.
+ */
+export function simRunAllPlayback(
+  state: EvolveSimulationState,
+): EvolveSimulationState[] {
+  const states: EvolveSimulationState[] = [];
+  let s = state;
+  while (s.appliedSteps.length < TRANSFORMATION_SEQUENCE.length) {
+    s = simStepForward(s);
+    states.push(s);
+  }
+  return states;
+}
+
+/**
+ * The full unwind as a playback: the states produced by applying
+ * simStepBack one step at a time until no steps remain — the reset
+ * path, animated. Its last element is the zero state (appliedSteps
+ * empty, phase biped), exactly simRunBack's end state. Empty when
+ * the state is already at rest.
+ */
+export function simResetPlayback(
+  state: EvolveSimulationState,
+): EvolveSimulationState[] {
+  const states: EvolveSimulationState[] = [];
+  let s = state;
+  while (s.appliedSteps.length > 0) {
+    s = simStepBack(s);
+    states.push(s);
+  }
+  return states;
 }
