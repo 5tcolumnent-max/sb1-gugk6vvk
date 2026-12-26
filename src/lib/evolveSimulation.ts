@@ -1197,3 +1197,250 @@ export function simVisualState(
     loadCheck: state.loadCheck,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Animation + turntable — motion BETWEEN the model's poses, and drawn
+// views of the finished form (Flip, Dec 26, 2026, additive)
+// ---------------------------------------------------------------------------
+//
+// Flip ran the PR #9 visual on his phone: the look was "excellent," and
+// he asked for two things on top of it. (1) ANIMATION: the figure must
+// MOVE through the steps — one piece at a time on the step controls,
+// and a visible fold-through on the banner EVOLVE full run — instead
+// of jumping between two still poses. (2) TURNTABLE: at the finished
+// moto form, spin the figure through drawn front / back / other-side
+// views taken from the design record (blueprint package, Dec 26, 2026).
+//
+// The helpers below only interpolate the DISPLAY between the step
+// poses this module already defines. The simulation state stays the
+// single source of truth: progress is a per-step 0..1 display value
+// that moves one step at a time in sequence order, and wherever it
+// settles it is EXACTLY the pose simVisualState derives for the true
+// applied steps. The animation never invents an end state, and
+// interrupting it (another control, a per-step reset, Reset
+// simulation) simply retargets the same advance at the true state.
+
+/** Milliseconds the visual spends moving through one step. */
+export const SIM_ANIM_STEP_MS = 550;
+
+function animEase(t: number): number {
+  const x = Math.min(1, Math.max(0, t));
+  return x * x * (3 - 2 * x);
+}
+
+/** Continuous pose of the telemetry figure — one value per moving part. */
+export interface SimAnimPose {
+  /** Pillars: 0 stowed, 1 down (Step 0 deploys them, Step 9 stows). */
+  pillarsDown: number;
+  /** Arm hanging at the side: 1 at rest, 0 once Step 1 folds it. */
+  armsHang: number;
+  /** Arm folded along the torso: Step 1 on, until Step 5 takes it. */
+  armsFold: number;
+  /**
+   * Forearms forward in the bar position (Step 5 on). Per Flip's
+   * standing ruling the forearms ARE the bars the rider holds — one
+   * steering line with the fork and the front leg; there is no
+   * separate handlebar, and the item 95 mirrors ride on the arms.
+   */
+  armsBar: number;
+  /** Head: 0 up, 1 tucked (Step 2). */
+  headTuck: number;
+  /** Legs: 0 standing, 1 folded to the peg line (Step 3). */
+  legsFold: number;
+  /** Torso tip in degrees: 0 standing, 90 on the top-frame line. */
+  torsoTipDeg: number;
+  /** Front end deployed (Step 5): fork + 14 in front wheel. */
+  front: number;
+  /** Rear wheel mounted (Step 6): the 12 in rear. */
+  rear: number;
+  /** Chain line fitted (Step 7). */
+  chain: number;
+  /** Seat up (Step 8). */
+  seat: number;
+  /** Drive checked (Step 9). */
+  drive: number;
+  /**
+   * Pedals forward (Step 5 on): the item 86 Huffy crank set sits
+   * forward of the seat, low — feet-forward pedaling (Flip's ruling,
+   * Dec 26, 2026). In biped form the crank set parks with the
+   * front-end assembly on the front panel and shows nothing extra on
+   * the standing figure, so this is 0 until the front end deploys.
+   * Placement is a drawing ruling; the mount and chain line stay
+   * SET AT BUILD.
+   */
+  pedals: number;
+}
+
+/**
+ * The figure's continuous pose for a per-step progress array. At a
+ * binary progress (each step 0 or 1) this is exactly the pose
+ * simVisualState derives for that prefix — the endpoints are the
+ * model's poses, never new ones.
+ */
+export function simAnimPose(progress: readonly number[]): SimAnimPose {
+  const p = (i: number) =>
+    animEase(Math.min(1, Math.max(0, progress[i] ?? 0)));
+  const p0 = p(0);
+  const p1 = p(1);
+  const p2 = p(2);
+  const p3 = p(3);
+  const p4 = p(4);
+  const p5 = p(5);
+  const p6 = p(6);
+  const p7 = p(7);
+  const p8 = p(8);
+  const p9 = p(9);
+  return {
+    pillarsDown: p0 * (1 - p9),
+    armsHang: 1 - p1,
+    armsFold: p1 * (1 - p5),
+    armsBar: p5,
+    headTuck: p2,
+    legsFold: p3,
+    torsoTipDeg: 90 * p4,
+    front: p5,
+    rear: p6,
+    chain: p7,
+    seat: p8,
+    drive: p9,
+    pedals: p5,
+  };
+}
+
+/** One animation advance: the new progress, what shows, whether settled. */
+export interface SimAnimAdvance {
+  progress: number[];
+  /** Steps the display is showing (a prefix) — telemetry follows this. */
+  shownSteps: number[];
+  /** True when progress is exactly the target's binary pose. */
+  done: boolean;
+}
+
+function animShownSteps(progress: readonly number[]): number[] {
+  const shown: number[] = [];
+  for (let i = 0; i < TRANSFORMATION_SEQUENCE.length; i += 1) {
+    if ((progress[i] ?? 0) > 0) shown.push(i);
+    else break;
+  }
+  return shown;
+}
+
+/**
+ * Advance the display toward a target state by dtMs. One step moves at
+ * a time, in sequence order — forward: the lowest step still to come
+ * up; backward: the highest step still to come down — so a full run
+ * folds through every step in order and a step back unwinds one piece.
+ * Retargeting mid-flight (an interruption) is safe: the same advance
+ * walks from wherever the display is to the new true state and
+ * settles exactly on it.
+ */
+export function simAnimAdvance(
+  current: readonly number[],
+  targetSteps: readonly number[],
+  dtMs: number,
+): SimAnimAdvance {
+  const n = TRANSFORMATION_SEQUENCE.length;
+  const targetCount = Math.min(n, Math.max(0, targetSteps.length));
+  const progress: number[] = [];
+  for (let i = 0; i < n; i += 1) {
+    progress.push(Math.min(1, Math.max(0, current[i] ?? 0)));
+  }
+  const move = Math.max(0, dtMs) / SIM_ANIM_STEP_MS;
+  if (move > 0) {
+    let idx = -1;
+    for (let i = 0; i < targetCount; i += 1) {
+      if (progress[i] < 1) {
+        idx = i;
+        break;
+      }
+    }
+    if (idx >= 0) {
+      progress[idx] = Math.min(1, progress[idx] + move);
+    } else {
+      for (let i = n - 1; i >= targetCount; i -= 1) {
+        if (progress[i] > 0) {
+          idx = i;
+          break;
+        }
+      }
+      if (idx >= 0) progress[idx] = Math.max(0, progress[idx] - move);
+    }
+  }
+  let done = true;
+  for (let i = 0; i < n; i += 1) {
+    const want = i < targetCount ? 1 : 0;
+    if (progress[i] !== want) {
+      done = false;
+      break;
+    }
+  }
+  return { progress, shownSteps: animShownSteps(progress), done };
+}
+
+/**
+ * The state the telemetry strip reads while the figure is mid-motion:
+ * the true state, with the applied steps replaced by the steps the
+ * display is currently showing. The load check follows the shown
+ * steps exactly as the model consults it — present from the shown
+ * Step 8 on, at the model's own design case. Once the advance settles,
+ * this equals the true state in every field simVisualState reads.
+ */
+export function simAnimDisplayState(
+  state: EvolveSimulationState,
+  progress: readonly number[],
+): EvolveSimulationState {
+  const shownSteps = animShownSteps(progress);
+  return {
+    ...state,
+    appliedSteps: shownSteps,
+    phase: phaseFor(shownSteps),
+    loadCheck: shownSteps.includes(8)
+      ? checkLoad(SIM_LOAD_CASE.riderLb, SIM_LOAD_CASE.cargoLb)
+      : null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Turntable — drawn views of the finished moto form (Flip, Dec 26, 2026)
+// ---------------------------------------------------------------------------
+//
+// Once the run completes, Flip wants to spin the finished figure and
+// inspect it from all sides. The views are DRAWN schematics from the
+// design record (blueprint package, Dec 26, 2026) — side, front, back,
+// other side — labeled as simulation views. They are not a 3D model
+// and they invent nothing: front = the 16 in red front plate with the
+// phone dock window centered and the fingerprint in the middle; back =
+// the 21 in black back structure; wheels 14 in front / 12 in rear; the
+// forearms in the bar position with the item 95 mirrors on the arms in
+// every view where the arms show; the item 86 pedals forward of the
+// seat. The turntable exists only at the completed moto form —
+// stepping away from it returns the panel to the side view the model
+// dictates.
+
+export type SimSpinView = 'side' | 'front' | 'back' | 'other-side';
+
+/** The turntable order: side -> front -> back -> other side. */
+export const SIM_SPIN_VIEWS: readonly SimSpinView[] = [
+  'side',
+  'front',
+  'back',
+  'other-side',
+];
+
+export const SIM_SPIN_LABELS: Record<SimSpinView, string> = {
+  side: 'Side',
+  front: 'Front',
+  back: 'Back',
+  'other-side': 'Other side',
+};
+
+/** The turntable is available only at the completed moto form. */
+export function simSpinAvailable(state: EvolveSimulationState): boolean {
+  return state.phase === 'moto';
+}
+
+/** The next turntable view, wrapping back to the side view. */
+export function simSpinNext(view: SimSpinView): SimSpinView {
+  const i = SIM_SPIN_VIEWS.indexOf(view);
+  return SIM_SPIN_VIEWS[(i + 1) % SIM_SPIN_VIEWS.length];
+}
