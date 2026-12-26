@@ -375,6 +375,17 @@ export interface RegistryAccessPoint {
   /** Door / area name as recorded (e.g. "Quarantine room door"). */
   name: string;
   access: RegistryAccessState;
+  /** What kind of access point this is (Dec 26, 2026 layers): a gate, a
+   *  door, an area, or a VEHICLE access point. Absent on older records,
+   *  which read as doors/areas. */
+  kind?: RegistryAccessPointKind;
+  /** Security level 1–3 for gates/doors (Flip, Dec 24, 2026, ~1:24 AM
+   *  ET). Absent when no level is recorded; any other value is invalid
+   *  and validation flags it. */
+  securityLevel?: number;
+  /** Vehicle access points only: the kind of vehicle the point covers
+   *  (Flip, Dec 24, 2026, ~1:53 AM ET). */
+  vehicleKind?: RegistryVehicleKind;
 }
 
 // Equipment deactivation flow (Flip, Dec 24, 2026, ~12:14 AM ET — data
@@ -556,6 +567,28 @@ export interface RegistryEntry {
    *  is deactivated or awaiting Rex's seizure assessment. The registry
    *  is Rex's, so the flag on the entry IS the notification. */
   equipmentAssessmentNeeded: boolean;
+  /** Multiple classifications (Dec 26, 2026 layers): the tap-to-select
+   *  list — every classification pressed is carried on the entry and
+   *  shown in full on the face card. Absent on older records, which
+   *  carry only the legacy single `classification` line above. */
+  classifications?: RegistryClassificationSelection[];
+  /** Vehicles matched to this face card (Vehicle Registry, Dec 26,
+   *  2026 layers). Absent on older records. */
+  vehicles?: RegistryVehicleAssignment[];
+  /** HR time record: clock-in / clock-out entries (Dec 26, 2026
+   *  layers). Record-keeping only. Absent on older records. */
+  hrTimeEntries?: RegistryHrTimeEntry[];
+  /** HR payroll record for this face card (Dec 26, 2026 layers):
+   *  payroll info + tax-figure fields, figured from the face card by
+   *  the AI engine (Luna now, Rex when live). RECORD-KEEPING ONLY —
+   *  nothing here files taxes, withholds anything, or calls out. */
+  hrPayroll?: RegistryHrPayroll;
+  /** The entry's dated change log — the source of the end-of-day HR
+   *  change rollup (Dec 26, 2026 layers). Absent on older records. */
+  changeLog?: RegistryChangeEvent[];
+  /** Live-picture intake check (Dec 26, 2026 layers): the anti-spoof
+   *  rule recorded on the entry's photo. Absent until a check runs. */
+  photoIntake?: RegistryPhotoIntakeCheck;
   /** Hired entries: the person's job or position. */
   jobTitle: string;
   /** Hired entries: the description of their duty. */
@@ -948,6 +981,516 @@ export function addCarriedEquipment(
   return { ...entry, issuedEquipment: [...entry.issuedEquipment, piece] };
 }
 
+// ===========================================================================
+// QUEUED SECTION D LAYERS (Flip, Dec 24, 2026 design; wired Dec 26, 2026
+// under his "merge everything, wire everything up" directive). Everything
+// in this section is record/model-level: vocabularies, assignments, and
+// logs. No fake entries, no fake numbers — the honest defaults hold.
+// ===========================================================================
+
+// ---------------------------------------------------------------------------
+// Departments + multiple classifications (Flip, Dec 24, 2026, ~1:20–1:22
+// AM ET). A person's classifications are MULTIPLE and tap-to-select:
+// whatever is pressed is what the ID carries, and ALL of them show on the
+// face card. A classification/position can carry a HIRE-OPEN marker. The
+// ten departments are drafted from Flip's twelve hats. The ID itself
+// stays simple — badge number — the full list lives on the face card.
+// ---------------------------------------------------------------------------
+
+export interface RegistryDepartment {
+  id: string;
+  label: string;
+}
+
+export const REGISTRY_DEPARTMENTS: RegistryDepartment[] = [
+  { id: 'human_resources', label: 'Human Resources' },
+  { id: 'psychology', label: 'Psychology' },
+  { id: 'security', label: 'Security' },
+  { id: 'engineering', label: 'Engineering' },
+  { id: 'research_development', label: 'Research & Development' },
+  { id: 'communications', label: 'Communications' },
+  { id: 'clerical_administrative', label: 'Clerical & Administrative' },
+  { id: 'finance', label: 'Finance' },
+  { id: 'media_content', label: 'Media & Content' },
+  { id: 'business_operations', label: 'Business Operations' },
+];
+
+export interface RegistryClassification {
+  id: string;
+  label: string;
+  /** The department this classification sits in, or null when it stands
+   *  above departments (Principal Investigator). */
+  departmentId: string | null;
+  /** True for Principal Investigator: Flip's alone. It goes on his
+   *  entry AUTOMATICALLY and his is the ONLY entry with that option —
+   *  model-enforced in addClassification / ensureOwnerClassifications
+   *  and flagged by validation anywhere else. */
+  ownerOnly?: boolean;
+}
+
+export const PRINCIPAL_INVESTIGATOR_CLASSIFICATION_ID = 'principal_investigator';
+
+export const REGISTRY_CLASSIFICATIONS: RegistryClassification[] = [
+  {
+    id: PRINCIPAL_INVESTIGATOR_CLASSIFICATION_ID,
+    label: 'Principal Investigator',
+    departmentId: null,
+    ownerOnly: true,
+  },
+  { id: 'security_officer', label: 'Security', departmentId: 'security' },
+  { id: 'engineer', label: 'Engineer', departmentId: 'engineering' },
+  { id: 'researcher', label: 'Research & Development', departmentId: 'research_development' },
+  { id: 'psychologist', label: 'Psychology', departmentId: 'psychology' },
+  { id: 'hr_officer', label: 'Human Resources', departmentId: 'human_resources' },
+  { id: 'communications_officer', label: 'Communications', departmentId: 'communications' },
+  { id: 'clerk', label: 'Clerical & Administrative', departmentId: 'clerical_administrative' },
+  { id: 'finance_officer', label: 'Finance', departmentId: 'finance' },
+  { id: 'media_creator', label: 'Media & Content', departmentId: 'media_content' },
+  { id: 'operations_manager', label: 'Business Operations', departmentId: 'business_operations' },
+];
+
+export function registryClassificationById(
+  id: string,
+): RegistryClassification | null {
+  return REGISTRY_CLASSIFICATIONS.find((c) => c.id === id) ?? null;
+}
+
+/** One classification as carried on an entry. */
+export interface RegistryClassificationSelection {
+  classificationId: string;
+  /** Hire-open marker: this classification/position is open to hire. */
+  hireOpen?: boolean;
+}
+
+export function entryClassifications(
+  entry: RegistryEntry,
+): RegistryClassificationSelection[] {
+  return entry.classifications ?? [];
+}
+
+export function entryClassificationLabels(entry: RegistryEntry): string[] {
+  return entryClassifications(entry).map(
+    (sel) => registryClassificationById(sel.classificationId)?.label ?? sel.classificationId,
+  );
+}
+
+export function entryHasClassification(
+  entry: RegistryEntry,
+  classificationId: string,
+): boolean {
+  return entryClassifications(entry).some(
+    (sel) => sel.classificationId === classificationId,
+  );
+}
+
+// Tap-to-select: pressing a classification adds it if absent, and the
+// entry carries ALL of them. Principal Investigator is refused for
+// every entry but the owner's own — the function returns the entry
+// unchanged, and validation flags a PI selection found anywhere else.
+export function addClassification(
+  entry: RegistryEntry,
+  classificationId: string,
+  options: { hireOpen?: boolean } = {},
+): RegistryEntry {
+  const classification = registryClassificationById(classificationId);
+  if (!classification) return entry;
+  if (classification.ownerOnly && !isOwnerEntry(entry)) return entry;
+  if (entryHasClassification(entry, classificationId)) return entry;
+  const selection: RegistryClassificationSelection = {
+    classificationId,
+    ...(options.hireOpen ? { hireOpen: true } : {}),
+  };
+  return {
+    ...entry,
+    classifications: [...entryClassifications(entry), selection],
+  };
+}
+
+export function removeClassification(
+  entry: RegistryEntry,
+  classificationId: string,
+): RegistryEntry {
+  if (classificationId === PRINCIPAL_INVESTIGATOR_CLASSIFICATION_ID && isOwnerEntry(entry)) {
+    // PI goes on Flip's entry automatically and stays — it is not a
+    // tap-off item on the owner's own card.
+    return entry;
+  }
+  return {
+    ...entry,
+    classifications: entryClassifications(entry).filter(
+      (sel) => sel.classificationId !== classificationId,
+    ),
+  };
+}
+
+export function setClassificationHireOpen(
+  entry: RegistryEntry,
+  classificationId: string,
+  hireOpen: boolean,
+): RegistryEntry {
+  return {
+    ...entry,
+    classifications: entryClassifications(entry).map((sel) =>
+      sel.classificationId === classificationId
+        ? { ...sel, hireOpen }
+        : sel,
+    ),
+  };
+}
+
+// Principal Investigator goes on Flip's entry AUTOMATICALLY (Flip,
+// Dec 24, 2026, ~1:22 AM ET): an owner entry that lacks it gains it;
+// a non-owner entry is returned unchanged (and never gains it here).
+export function ensureOwnerClassifications(entry: RegistryEntry): RegistryEntry {
+  if (!isOwnerEntry(entry)) return entry;
+  return addClassification(entry, PRINCIPAL_INVESTIGATOR_CLASSIFICATION_ID);
+}
+
+// ---------------------------------------------------------------------------
+// Access points — kinds + security levels (Flip, Dec 24, 2026, ~1:24 AM
+// ET) and vehicle access points (Flip, Dec 24, 2026, ~1:53 AM ET).
+// Gates/doors carry a security level 1, 2, or 3 alongside allowed /
+// restricted. A vehicle access point states the KIND of vehicle:
+// e-moto e-bike, regular cruiser, or transporting vehicle (utility van
+// or bigger). The governing rule from the base model still holds:
+// toggles never change ID activation.
+// ---------------------------------------------------------------------------
+
+export type RegistryAccessPointKind = 'gate' | 'door' | 'area' | 'vehicle';
+
+export const REGISTRY_ACCESS_POINT_KINDS: Record<
+  RegistryAccessPointKind,
+  { kind: RegistryAccessPointKind; label: string }
+> = {
+  gate: { kind: 'gate', label: 'Gate' },
+  door: { kind: 'door', label: 'Door' },
+  area: { kind: 'area', label: 'Area' },
+  vehicle: { kind: 'vehicle', label: 'Vehicle' },
+};
+
+export const REGISTRY_ACCESS_SECURITY_LEVELS: readonly number[] = [1, 2, 3];
+
+export function isValidAccessSecurityLevel(level: unknown): boolean {
+  return (
+    typeof level === 'number' &&
+    REGISTRY_ACCESS_SECURITY_LEVELS.includes(level)
+  );
+}
+
+export type RegistryVehicleKind =
+  | 'e_moto_ebike'
+  | 'regular_cruiser'
+  | 'transporting_vehicle';
+
+export const REGISTRY_VEHICLE_KINDS: Record<
+  RegistryVehicleKind,
+  { kind: RegistryVehicleKind; label: string }
+> = {
+  e_moto_ebike: { kind: 'e_moto_ebike', label: 'E-moto e-bike' },
+  regular_cruiser: { kind: 'regular_cruiser', label: 'Regular cruiser' },
+  transporting_vehicle: {
+    kind: 'transporting_vehicle',
+    label: 'Transporting vehicle — utility van or bigger',
+  },
+};
+
+export interface RegistryAccessPointInput {
+  id: string;
+  name: string;
+  access?: RegistryAccessState;
+  kind?: RegistryAccessPointKind;
+  securityLevel?: number;
+  vehicleKind?: RegistryVehicleKind;
+}
+
+// Add a named access point. Refusals (entry returned unchanged): a
+// security level outside 1–3, or a vehicle access point with no vehicle
+// kind stated. A vehicle kind on a non-vehicle point is dropped, never
+// recorded wrong.
+export function addAccessPoint(
+  entry: RegistryEntry,
+  input: RegistryAccessPointInput,
+): RegistryEntry {
+  if (
+    input.securityLevel !== undefined &&
+    !isValidAccessSecurityLevel(input.securityLevel)
+  ) {
+    return entry;
+  }
+  if (input.kind === 'vehicle' && !input.vehicleKind) return entry;
+  const point: RegistryAccessPoint = {
+    id: input.id,
+    name: input.name,
+    access: input.access ?? 'restricted',
+    ...(input.kind ? { kind: input.kind } : {}),
+    ...(input.securityLevel !== undefined
+      ? { securityLevel: input.securityLevel }
+      : {}),
+    ...(input.kind === 'vehicle' && input.vehicleKind
+      ? { vehicleKind: input.vehicleKind }
+      : {}),
+  };
+  return { ...entry, accessPoints: [...entry.accessPoints, point] };
+}
+
+// ---------------------------------------------------------------------------
+// Vehicle Registry (Flip, Dec 24, 2026, ~1:29 AM ET): a vehicle locks
+// onto the profile of whoever takes it; under Flip, vehicle + serial are
+// matched to their face card. Flip himself only taps his face card that
+// day to note what he took — no serial required for him (the same shape
+// as his Level Four carry exception: everyone else registers in full).
+// ---------------------------------------------------------------------------
+
+export interface RegistryVehicleAssignment {
+  id: string;
+  /** The vehicle as recorded (e.g. "E-moto", "Hoover"). */
+  name: string;
+  kind: RegistryVehicleKind;
+  /** The vehicle's serial, matched to the face card. Required for
+   *  everyone under Flip; empty only on the owner's own entry. */
+  serialNumber: string;
+  /** When the vehicle was taken (ISO), when the recorder supplies it. */
+  takenAt?: string | null;
+  note?: string;
+}
+
+export interface RegistryVehicleInput {
+  id: string;
+  name: string;
+  kind: RegistryVehicleKind;
+  serialNumber?: string | null;
+  takenAt?: string | null;
+  note?: string;
+}
+
+// Match a vehicle to a face card. A non-owner assignment without its
+// serial is REFUSED (entry returned unchanged) — vehicle + serial are
+// matched to the card, or the assignment does not exist. On the owner's
+// own entry the serial is optional: he taps his card and notes what he
+// took.
+export function assignVehicle(
+  entry: RegistryEntry,
+  input: RegistryVehicleInput,
+): RegistryEntry {
+  const serial = (input.serialNumber ?? '').trim();
+  if (!isOwnerEntry(entry) && !serial) return entry;
+  const vehicle: RegistryVehicleAssignment = {
+    id: input.id,
+    name: input.name,
+    kind: input.kind,
+    serialNumber: serial,
+    takenAt: input.takenAt ?? null,
+    ...(input.note ? { note: input.note } : {}),
+  };
+  return { ...entry, vehicles: [...(entry.vehicles ?? []), vehicle] };
+}
+
+export function entryVehicles(entry: RegistryEntry): RegistryVehicleAssignment[] {
+  return entry.vehicles ?? [];
+}
+
+// ---------------------------------------------------------------------------
+// HR payroll + time on the face card (Flip, Dec 24, 2026, ~1:30–1:33 AM
+// ET). Every face card carries clock-in / clock-out, payroll info, and
+// compliance figures figured to taxes (Social Security, Medicare,
+// everything HR needs). The AI engine (Luna now, Rex when live) pulls
+// what it needs from the face card and figures the HR + Clerical work.
+// RECORD-KEEPING ONLY: this model stores what is recorded; it files no
+// taxes, withholds nothing, and contacts no one — actual filing and
+// withholding run through real tax channels when there are real
+// employees. No payroll numbers are seeded or invented: every figure
+// starts empty and is recorded only from a real record.
+// ---------------------------------------------------------------------------
+
+export interface RegistryHrTimeEntry {
+  id: string;
+  /** ISO timestamp of the clock-in. */
+  clockInAt: string;
+  /** ISO timestamp of the clock-out, or null while still clocked in. */
+  clockOutAt: string | null;
+  note?: string;
+}
+
+export interface RegistryHrPayroll {
+  /** Payroll identifier as recorded (e.g. an employee/payroll number). */
+  payrollId: string;
+  /** Position the payroll record runs under, as recorded. */
+  position: string;
+  /** Pay basis as recorded in words (e.g. "hourly", "salary") — a
+   *  recorded label, never a computed figure. */
+  payBasis: string;
+  /** Tax/compliance figures as recorded on the card — strings exactly
+   *  as figured and recorded by the engine from the face card; empty
+   *  until a real record supplies them. */
+  taxFigures: {
+    socialSecurity: string;
+    medicare: string;
+    federalWithholding: string;
+    stateWithholding: string;
+  };
+}
+
+export function emptyHrPayroll(): RegistryHrPayroll {
+  return {
+    payrollId: '',
+    position: '',
+    payBasis: '',
+    taxFigures: {
+      socialSecurity: '',
+      medicare: '',
+      federalWithholding: '',
+      stateWithholding: '',
+    },
+  };
+}
+
+export function entryHrTimeEntries(entry: RegistryEntry): RegistryHrTimeEntry[] {
+  return entry.hrTimeEntries ?? [];
+}
+
+export function clockIn(
+  entry: RegistryEntry,
+  input: { id: string; at: string; note?: string },
+): RegistryEntry {
+  const timeEntry: RegistryHrTimeEntry = {
+    id: input.id,
+    clockInAt: input.at,
+    clockOutAt: null,
+    ...(input.note ? { note: input.note } : {}),
+  };
+  return { ...entry, hrTimeEntries: [...entryHrTimeEntries(entry), timeEntry] };
+}
+
+export function clockOut(
+  entry: RegistryEntry,
+  timeEntryId: string,
+  at: string,
+): RegistryEntry {
+  return {
+    ...entry,
+    hrTimeEntries: entryHrTimeEntries(entry).map((t) =>
+      t.id === timeEntryId ? { ...t, clockOutAt: at } : t,
+    ),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// End-of-day HR change rollup (Flip, Dec 24, 2026, ~1:33 AM ET): at the
+// end of the day a rollup lists ONLY that day's changes, in order — new
+// face cards, employee changes, anybody detained, the sick, everything.
+// Its own record: HR is a SEPARATE lane from DOE records and never
+// merges into the DOE report.
+// ---------------------------------------------------------------------------
+
+export interface RegistryChangeEvent {
+  id: string;
+  /** When the change happened (ISO). The date part (first 10 chars)
+   *  decides which day's rollup the change belongs to. */
+  at: string;
+  /** What changed, in plain words. */
+  summary: string;
+}
+
+export function recordEntryChange(
+  entry: RegistryEntry,
+  change: RegistryChangeEvent,
+): RegistryEntry {
+  return { ...entry, changeLog: [...(entry.changeLog ?? []), change] };
+}
+
+export interface RegistryHrRollupItem {
+  entryId: string;
+  entryName: string;
+  at: string;
+  summary: string;
+}
+
+// The rollup for one day (dateISO = 'YYYY-MM-DD'): every change whose
+// recorded date is that day and no other, across all entries, in the
+// order they happened.
+export function hrDailyRollup(
+  entries: readonly RegistryEntry[],
+  dateISO: string,
+): RegistryHrRollupItem[] {
+  const items: RegistryHrRollupItem[] = [];
+  for (const entry of entries) {
+    for (const change of entry.changeLog ?? []) {
+      if (change.at.slice(0, 10) === dateISO) {
+        items.push({
+          entryId: entry.id,
+          entryName: entry.name,
+          at: change.at,
+          summary: change.summary,
+        });
+      }
+    }
+  }
+  return items.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+}
+
+// ---------------------------------------------------------------------------
+// Live-picture rule — anti-spoof (Flip, Dec 24, 2026, queued layer).
+// Registry photos must be REAL LIVE pictures, eyes open — AI pictures
+// and photos of another phone/PC/picture are detected and rejected right
+// away. HONEST BOUND: detection is best-effort. This model records the
+// rule and the check's outcome state; it does NOT perform detection and
+// fakes none. A "passed" outcome means exactly: no bad signs detected —
+// never certainty that the picture is genuine.
+// ---------------------------------------------------------------------------
+
+export type RegistryPhotoIntakeOutcome =
+  | 'not_checked'
+  | 'no_bad_signs_detected'
+  | 'rejected';
+
+export const REGISTRY_PHOTO_INTAKE_OUTCOMES: Record<
+  RegistryPhotoIntakeOutcome,
+  { outcome: RegistryPhotoIntakeOutcome; label: string; description: string }
+> = {
+  not_checked: {
+    outcome: 'not_checked',
+    label: 'Not checked',
+    description: 'No live-picture check has been recorded for this photo yet.',
+  },
+  no_bad_signs_detected: {
+    outcome: 'no_bad_signs_detected',
+    label: 'No bad signs detected',
+    description:
+      'The live-picture check ran and found no bad signs. Best-effort only: a pass means no bad signs were detected, never certainty that the picture is genuine.',
+  },
+  rejected: {
+    outcome: 'rejected',
+    label: 'Rejected',
+    description:
+      'The live-picture check rejected this photo (eyes closed, an AI picture, or a picture of another screen/picture). A failed check is a hard reject.',
+  },
+};
+
+export interface RegistryPhotoIntakeCheck {
+  /** The standing rule this check enforces. */
+  rule: 'live_picture_only';
+  /** Eyes open in the live picture — required for acceptance. */
+  eyesOpen: boolean | null;
+  /** Where the picture came from, as recorded. */
+  source: 'live_camera' | 'unknown';
+  outcome: RegistryPhotoIntakeOutcome;
+  /** Plain on-record reason, required when the outcome is a reject. */
+  reason: string;
+  /** When the check ran (ISO), when the recorder supplies it. */
+  checkedAt: string | null;
+}
+
+// Record a live-picture check outcome on an entry. A reject must carry
+// its plain reason — a reject recorded without one is refused (entry
+// returned unchanged), so no silent rejection exists in this model.
+export function recordPhotoIntakeCheck(
+  entry: RegistryEntry,
+  check: RegistryPhotoIntakeCheck,
+): RegistryEntry {
+  if (check.outcome === 'rejected' && !check.reason.trim()) return entry;
+  return { ...entry, photoIntake: check };
+}
+
 // The pairing rule: signature and fingerprint travel together, or the
 // record is incomplete. Holds for everyone — owner, hire, person in
 // question — no exceptions.
@@ -1051,6 +1594,58 @@ export function validateRegistryEntry(entry: RegistryEntry): string[] {
       );
     }
   }
+  // --- Queued layers (Dec 26, 2026) --------------------------------------
+  const seenClassifications = new Set<string>();
+  for (const sel of entryClassifications(entry)) {
+    const classification = registryClassificationById(sel.classificationId);
+    if (!classification) {
+      issues.push(
+        `An unknown classification is on this entry (${sel.classificationId}) — classifications come from the recorded vocabulary.`,
+      );
+      continue;
+    }
+    if (seenClassifications.has(sel.classificationId)) {
+      issues.push(
+        `The ${classification.label} classification is on this entry twice — tap-to-select carries each classification once.`,
+      );
+    }
+    seenClassifications.add(sel.classificationId);
+    if (classification.ownerOnly && !isOwnerEntry(entry)) {
+      issues.push(
+        'Principal Investigator is on a non-owner entry — it belongs to Flip’s own entry only, and no other entry carries that option.',
+      );
+    }
+  }
+  for (const point of entry.accessPoints) {
+    if (
+      point.securityLevel !== undefined &&
+      !isValidAccessSecurityLevel(point.securityLevel)
+    ) {
+      issues.push(
+        `An access point (${point.name || 'unnamed'}) carries security level ${point.securityLevel} — gate/door levels are 1, 2, or 3.`,
+      );
+    }
+    if (point.kind === 'vehicle' && !point.vehicleKind) {
+      issues.push(
+        `A vehicle access point (${point.name || 'unnamed'}) does not state its vehicle kind — e-moto e-bike, regular cruiser, or transporting vehicle.`,
+      );
+    }
+  }
+  for (const vehicle of entryVehicles(entry)) {
+    if (!isOwnerEntry(entry) && !vehicle.serialNumber.trim()) {
+      issues.push(
+        `A vehicle on this card (${vehicle.name || REGISTRY_VEHICLE_KINDS[vehicle.kind].label}) has no serial matched to it — vehicle + serial are matched to the face card for everyone under Flip; the no-serial tap is his own card only.`,
+      );
+    }
+  }
+  if (
+    entry.photoIntake?.outcome === 'rejected' &&
+    !entry.photoIntake.reason.trim()
+  ) {
+    issues.push(
+      'A live-picture rejection is on record without its plain reason — a reject always says why.',
+    );
+  }
   return issues;
 }
 
@@ -1062,6 +1657,14 @@ export function validateRegistryCollection(
   if (overallHolders.length > 1) {
     issues.push(
       'Overall clearance has more than one holder — it belongs to the owner’s own entry only.',
+    );
+  }
+  const piHolders = entries.filter((e) =>
+    entryHasClassification(e, PRINCIPAL_INVESTIGATOR_CLASSIFICATION_ID),
+  );
+  if (piHolders.length > 1) {
+    issues.push(
+      'Principal Investigator is carried by more than one entry — Flip is the only Principal Investigator.',
     );
   }
   for (const entry of entries) {
