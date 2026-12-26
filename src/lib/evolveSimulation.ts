@@ -1278,14 +1278,13 @@ export interface SimAnimPose {
 }
 
 /**
- * The figure's continuous pose for a per-step progress array. At a
- * binary progress (each step 0 or 1) this is exactly the pose
- * simVisualState derives for that prefix — the endpoints are the
- * model's poses, never new ones.
+ * The pose builder both pose derivations share: given one value per
+ * step (however timed), it composes the figure's pose from exactly
+ * the same part relationships. At a binary input (each step 0 or 1)
+ * the result is exactly the pose simVisualState derives for that
+ * prefix — the endpoints are the model's poses, never new ones.
  */
-export function simAnimPose(progress: readonly number[]): SimAnimPose {
-  const p = (i: number) =>
-    animEase(Math.min(1, Math.max(0, progress[i] ?? 0)));
+function buildAnimPose(p: (i: number) => number): SimAnimPose {
   const p0 = p(0);
   const p1 = p(1);
   const p2 = p(2);
@@ -1311,6 +1310,31 @@ export function simAnimPose(progress: readonly number[]): SimAnimPose {
     drive: p9,
     pedals: p5,
   };
+}
+
+/**
+ * The figure's continuous pose for a per-step progress array, with
+ * each step's motion eased on its own window (the stepped
+ * animation's timing: one piece at a time, settling at each step).
+ */
+export function simAnimPose(progress: readonly number[]): SimAnimPose {
+  return buildAnimPose((i) =>
+    animEase(Math.min(1, Math.max(0, progress[i] ?? 0))),
+  );
+}
+
+/**
+ * The same pose for the smooth full-sequence player (below): the
+ * per-step values are used as they stand, because that player's one
+ * easing is applied to the whole run's sweep, not re-applied inside
+ * each step's window. At any binary progress this returns exactly
+ * simAnimPose's pose — the endpoints are the model's poses either
+ * way; only the timing curve between them differs.
+ */
+export function simSmoothPose(progress: readonly number[]): SimAnimPose {
+  return buildAnimPose((i) =>
+    Math.min(1, Math.max(0, progress[i] ?? 0)),
+  );
 }
 
 /** One animation advance: the new progress, what shows, whether settled. */
@@ -1540,4 +1564,188 @@ export function simResetPlayback(
     states.push(s);
   }
   return states;
+}
+
+// ---------------------------------------------------------------------------
+// Smooth full-sequence play — the whole run at once, like a video
+// (Flip, Dec 26, 2026, additive)
+// ---------------------------------------------------------------------------
+//
+// Flip's second run mode, commissioned after the stepped playback
+// landed: the panel already had the step-by-step animation (one
+// piece at a time on the 1400 ms clock — "pretty cool," kept exactly
+// as it is), and he asked for the other one: "the whole sequence at
+// once," played like a video, the figure flowing through the motion
+// instead of advancing in discrete step jumps.
+//
+// The honesty rules are the stepped playback's, unchanged:
+//
+// - The MODEL still advances only through its true step states. A
+//   smooth run is built from the same playback sequences
+//   (simRunAllPlayback going forward, simResetPlayback coming back),
+//   and the panel applies those exact states, in order, as the sweep
+//   passes each step boundary. No frame of the smooth player ever
+//   writes a non-step state into the model.
+// - The interpolation is VISUAL ONLY, and it stays between the
+//   model's own step poses: a frame's progress is one value per
+//   model step, fed through the same pose builder the stepped
+//   animation uses (simSmoothPose). Adjacent steps crossfade — the
+//   next piece starts moving before the current one quite finishes —
+//   which is what makes it flow like a video instead of ticking.
+//   No pose is invented: at the sweep's start the progress IS the
+//   start state's binary pose, at its end it IS the end state's,
+//   exactly.
+// - Telemetry and gates follow the true step the motion is passing
+//   through, the same display-state derivation the stepped animation
+//   uses (simAnimDisplayState over the frame's progress).
+// - The run ends EXACTLY on simRunAll's end state; the smooth reset
+//   ends EXACTLY on the zero state — the last state of the playback
+//   sequence is applied, and the final frame's progress is that
+//   state's binary pose, bit for bit.
+// - Interrupting (any step / run / reset control) cancels the sweep
+//   and acts on the nearest settled true state — the state at the
+//   last step boundary the sweep fully passed, which is the state
+//   the model is already holding (frame.settledCount names it).
+
+/**
+ * Milliseconds for one full smooth sweep of all ten steps. A partial
+ * sweep (fewer steps to traverse) scales in proportion, so the
+ * sweep's speed is the same whatever the run's length. Flip asked
+ * for a video-like run comparable to the stepped playback's ~14 s;
+ * 12 s sits in that band with the crossfade's gentler motion.
+ */
+export const SIM_SMOOTH_RUN_MS = 12000;
+
+/**
+ * How wide one step's motion window is, in step units, inside the
+ * sweep. At 1 the steps would tile end to end (the stepped feel);
+ * at 1.5 each step's motion overlaps the next step's start by half
+ * a step, so the figure is almost always moving in two places at
+ * once and never pauses at a boundary — the video feel.
+ */
+export const SIM_SMOOTH_CROSSFADE = 1.5;
+
+/** A smooth run, ready to play: its true states and its timing. */
+export interface SimSmoothRun {
+  /** The playback sequence — every state a true model state. */
+  states: EvolveSimulationState[];
+  /** Applied-steps count the sweep starts from. */
+  fromCount: number;
+  /** Applied-steps count the sweep ends on. */
+  toCount: number;
+  /** Total sweep duration, proportional to the steps traversed. */
+  durationMs: number;
+}
+
+/**
+ * Build a smooth run from a state: forward deals the full Evolve
+ * (simRunAllPlayback), back deals the full unwind
+ * (simResetPlayback — the same sequence, reversed). Null when there
+ * is nothing to traverse (already at the form the direction names).
+ */
+export function simSmoothRun(
+  state: EvolveSimulationState,
+  direction: 'forward' | 'back',
+): SimSmoothRun | null {
+  const states =
+    direction === 'forward'
+      ? simRunAllPlayback(state)
+      : simResetPlayback(state);
+  if (states.length === 0) return null;
+  const fromCount = state.appliedSteps.length;
+  const toCount = states[states.length - 1].appliedSteps.length;
+  return {
+    states,
+    fromCount,
+    toCount,
+    durationMs:
+      (Math.abs(toCount - fromCount) * SIM_SMOOTH_RUN_MS) /
+      TRANSFORMATION_SEQUENCE.length,
+  };
+}
+
+/** One frame of a smooth run, at an elapsed time into the sweep. */
+export interface SimSmoothFrame {
+  /**
+   * Per-step display progress (0..1 per step) — visual only. At
+   * elapsed 0 it is exactly the start state's binary pose; at the
+   * duration it is exactly the end state's.
+   */
+  progress: number[];
+  /**
+   * The applied-steps count of the nearest settled true state — the
+   * last step boundary the sweep has fully passed. The model should
+   * be holding exactly that state; an interrupt acts on it.
+   */
+  settledCount: number;
+  /** True once the sweep has reached the end state. */
+  done: boolean;
+}
+
+/**
+ * The frame of a smooth run at elapsedMs. One easing (the module's
+ * smoothstep) is applied to the whole sweep, so the run starts and
+ * settles gently; inside the sweep, each step's window is
+ * SIM_SMOOTH_CROSSFADE step-units wide and the windows are spaced
+ * one step apart, so consecutive steps crossfade. The same frame
+ * math runs both directions — a smooth reset is this sweep with
+ * fromCount above toCount, unwinding the same windows in reverse.
+ */
+export function simSmoothFrameAt(
+  run: Pick<SimSmoothRun, 'fromCount' | 'toCount' | 'durationMs'>,
+  elapsedMs: number,
+): SimSmoothFrame {
+  const n = TRANSFORMATION_SEQUENCE.length;
+  const { fromCount, toCount, durationMs } = run;
+  const span = Math.abs(toCount - fromCount);
+  const t =
+    durationMs <= 0
+      ? 1
+      : Math.min(1, Math.max(0, elapsedMs / durationMs));
+  const e = animEase(t);
+  const forward = toCount >= fromCount;
+  const progress: number[] = [];
+  for (let i = 0; i < n; i += 1) progress.push(i < fromCount ? 1 : 0);
+  if (span > 0) {
+    const denom = span + SIM_SMOOTH_CROSSFADE - 1;
+    const width = SIM_SMOOTH_CROSSFADE / denom;
+    for (let j = 0; j < span; j += 1) {
+      const start = j / denom;
+      const local = Math.min(1, Math.max(0, (e - start) / width));
+      if (forward) {
+        progress[fromCount + j] = local;
+      } else {
+        progress[fromCount - 1 - j] = 1 - local;
+      }
+    }
+  }
+  // The nearest settled true state: going forward, the steps whose
+  // progress has fully arrived; coming back, the steps not yet fully
+  // unwound. At both ends of the sweep this is exact.
+  let settledCount: number;
+  if (t >= 1) {
+    settledCount = toCount;
+  } else if (forward) {
+    settledCount = 0;
+    while (
+      settledCount < n &&
+      progress[settledCount] === 1
+    ) {
+      settledCount += 1;
+    }
+    settledCount = Math.min(
+      toCount,
+      Math.max(fromCount, settledCount),
+    );
+  } else {
+    settledCount = n;
+    while (settledCount > 0 && progress[settledCount - 1] === 0) {
+      settledCount -= 1;
+    }
+    settledCount = Math.max(
+      toCount,
+      Math.min(fromCount, settledCount),
+    );
+  }
+  return { progress, settledCount, done: t >= 1 };
 }
