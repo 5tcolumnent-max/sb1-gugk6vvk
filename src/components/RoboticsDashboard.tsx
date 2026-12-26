@@ -22,6 +22,7 @@ import PowerStatePanel from './PowerStatePanel';
 import FeedVoicePanel from './FeedVoicePanel';
 import StageTwoPanel from './StageTwoPanel';
 import EvolveSimulationPanel from './EvolveSimulationPanel';
+import SkinIntegrityPanel from './SkinIntegrityPanel';
 import { useAuth } from '../lib/authContext';
 
 type DroneType = 'aerial' | 'aquatic';
@@ -489,6 +490,8 @@ export default function RoboticsDashboard() {
       <StageTwoPanel />
 
       <EvolveSimulationPanel />
+
+      <SkinIntegrityPanel />
     </div>
   );
 }
