@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Play,
   StepForward,
@@ -21,15 +21,23 @@ import {
   createSimulation,
   simLockEngagementOrder,
   simLockStatuses,
+  simAnimAdvance,
+  simAnimDisplayState,
+  simAnimPose,
   simReset,
   simResetToBeforeStep,
   simRunAll,
   simRunBack,
+  simSpinAvailable,
+  simSpinNext,
+  SIM_SPIN_LABELS,
   simStepBack,
   simStepForward,
   simVisualState,
   simulationReport,
   type EvolveSimulationState,
+  type SimAnimPose,
+  type SimSpinView,
   type SimForm,
   type SimStatStatus,
   type SimSystemCheck,
@@ -139,12 +147,287 @@ function FormBoard({ form, title }: { form: SimForm; title: string }) {
 }
 
 // ---------------------------------------------------------------------------
-// Telemetry visual (Flip, Dec 26, 2026) — a side-view schematic of the
-// design record that folds as the simulation steps apply, with the
-// telemetry strip under it. Driven ENTIRELY by simVisualState: every
-// pose, lock, and figure comes from the model's own state — nothing is
-// invented and nothing here is live telemetry. Labeled SIMULATION.
+// Telemetry visual (Flip, Dec 26, 2026; animated + turntable, Dec 26) —
+// a side-view schematic of the design record that folds as the
+// simulation steps apply, with the telemetry strip under it. The figure
+// ANIMATES between the model's poses: progress comes from
+// simAnimAdvance (one step at a time, in sequence order), the pose from
+// simAnimPose, and the telemetry strip renders simAnimDisplayState —
+// the step the figure is currently showing. The simulation state stays
+// the source of truth; the animation only interpolates the display and
+// always settles exactly on the true state. At the finished moto form
+// a turntable offers drawn front / back / other-side views from the
+// design record — schematics, not a 3D model. Labeled SIMULATION;
+// nothing here is live telemetry.
 // ---------------------------------------------------------------------------
+
+function SideFigure({
+  pose,
+  mirror,
+}: {
+  pose: SimAnimPose;
+  mirror?: boolean;
+}) {
+  const op = (v: number) => ({
+    opacity: Math.min(1, Math.max(0, v)),
+  });
+  const shapes = (
+    <>
+      {/* ground */}
+      <line x1="16" y1="186" x2="324" y2="186" stroke="#475569" strokeWidth="2" />
+
+      {/* pillars — down between Step 0 and Step 9, stowed otherwise */}
+      <g style={op(pose.pillarsDown)}>
+        <line x1="156" y1="122" x2="140" y2="184" stroke="#94a3b8" strokeWidth="4" strokeLinecap="round" />
+        <line x1="180" y1="122" x2="196" y2="184" stroke="#94a3b8" strokeWidth="4" strokeLinecap="round" />
+        <line x1="131" y1="184" x2="149" y2="184" stroke="#94a3b8" strokeWidth="3" strokeLinecap="round" />
+        <line x1="187" y1="184" x2="205" y2="184" stroke="#94a3b8" strokeWidth="3" strokeLinecap="round" />
+      </g>
+      <g style={op(1 - pose.pillarsDown)}>
+        <rect x="148" y="128" width="40" height="4" rx="2" fill="#475569" />
+      </g>
+
+      {/* rear mount + 12 in rear wheel (Step 6) */}
+      <g style={op(pose.rear)}>
+        <line x1="156" y1="121" x2="88" y2="162" stroke="#94a3b8" strokeWidth="4" strokeLinecap="round" />
+        <circle cx="88" cy="162" r="24" fill="none" stroke="#e2e8f0" strokeWidth="5" />
+        <circle cx="88" cy="162" r="5" fill="#94a3b8" />
+        {!mirror && (
+          <text x="88" y="205" textAnchor="middle" fontSize="9" fill="#94a3b8">
+            12 in — rear
+          </text>
+        )}
+      </g>
+
+      {/* drive check ring (Step 9) */}
+      <g style={op(pose.drive)}>
+        <circle cx="88" cy="162" r="32" fill="none" stroke="#34d399" strokeWidth="2" strokeDasharray="4 5" />
+        <polyline points="72,118 82,128 98,110" fill="none" stroke="#34d399" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      </g>
+
+      {/* legs — standing, then folded to the peg line (Step 3) */}
+      <g style={op(1 - pose.legsFold)}>
+        <polyline points="170,124 172,150 172,178 184,178" fill="none" stroke="#e2e8f0" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
+      </g>
+      <g style={op(pose.legsFold)}>
+        <polyline points="164,124 142,131 163,140" fill="none" stroke="#e2e8f0" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
+      </g>
+
+      {/* pelvis — the fixed pivot block */}
+      <rect x="154" y="107" width="28" height="17" rx="2" fill="#334155" stroke="#94a3b8" strokeWidth="1.5" />
+
+      {/* chain line (Step 7) */}
+      <g style={op(pose.chain)}>
+        <line x1="168" y1="117" x2="88" y2="156" stroke="#94a3b8" strokeWidth="2.5" />
+        <line x1="168" y1="131" x2="88" y2="168" stroke="#94a3b8" strokeWidth="2.5" />
+        <circle cx="168" cy="124" r="8" fill="none" stroke="#e2e8f0" strokeWidth="2.5" />
+        <circle cx="88" cy="162" r="6" fill="none" stroke="#e2e8f0" strokeWidth="2.5" />
+      </g>
+
+      {/* pedals — item 86 crank set, forward of the seat and low
+          (Step 5, with the front end; Flip's feet-forward ruling).
+          Linked into the front-leg strut line so it reads as part of
+          the structure. Stowed with the front-end assembly in biped
+          form — nothing extra shows on the standing figure. */}
+      <g style={op(pose.pedals)}>
+        <line x1="196" y1="132" x2="207" y2="143" stroke="#94a3b8" strokeWidth="3" strokeLinecap="round" />
+        <circle cx="207" cy="143" r="9" fill="none" stroke="#e2e8f0" strokeWidth="2.5" />
+        <line x1="195" y1="135" x2="219" y2="151" stroke="#e2e8f0" strokeWidth="3" strokeLinecap="round" />
+        <line x1="188" y1="135" x2="201" y2="135" stroke="#e2e8f0" strokeWidth="3.5" strokeLinecap="round" />
+        <line x1="213" y1="151" x2="226" y2="151" stroke="#e2e8f0" strokeWidth="3.5" strokeLinecap="round" />
+        {!mirror && (
+          <text x="207" y="170" textAnchor="middle" fontSize="8.5" fill="#94a3b8">
+            pedals — item 86
+          </text>
+        )}
+      </g>
+
+      {/* seat (Step 8) */}
+      <g style={op(pose.seat)}>
+        <polygon points="116,99 168,99 171,110 120,110" fill="#334155" stroke="#e2e8f0" strokeWidth="1.5" />
+      </g>
+
+      {/* tipping group — torso, head, arm; tips forward at Step 4.
+          The tip is a CSS transform driven by the animation progress
+          (transform-box: view-box pins the origin to the pelvis pivot
+          in viewBox units), so the fold is a visible swing, not a
+          discrete swap. */}
+      <g
+        style={{
+          transform:
+            'rotate(' + pose.torsoTipDeg.toFixed(2) + 'deg)',
+          transformOrigin: '168px 116px',
+          transformBox: 'view-box',
+        }}
+      >
+        <rect x="155" y="58" width="26" height="52" rx="3" fill="#1e293b" stroke="#e2e8f0" strokeWidth="2" />
+        <line x1="155" y1="84" x2="181" y2="84" stroke="#475569" strokeWidth="1.5" />
+        <g style={op(1 - pose.headTuck)}>
+          <rect x="157" y="27" width="22" height="27" rx="4" fill="#0f172a" stroke="#e2e8f0" strokeWidth="2" />
+          <line x1="163" y1="42" x2="173" y2="42" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" />
+        </g>
+        <g style={op(pose.headTuck)}>
+          <rect x="152" y="41" width="30" height="15" rx="4" fill="#0f172a" stroke="#e2e8f0" strokeWidth="2" />
+        </g>
+        <g style={op(pose.armsHang)}>
+          <polyline points="180,66 187,88 185,107" fill="none" stroke="#e2e8f0" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+        </g>
+        <g style={op(pose.armsFold)}>
+          <polyline points="180,66 167,84 171,103" fill="none" stroke="#e2e8f0" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+        </g>
+      </g>
+
+      {/* front end — fork + 14 in front wheel (Step 5) */}
+      <g style={op(pose.front)}>
+        <line x1="178" y1="121" x2="266" y2="158" stroke="#94a3b8" strokeWidth="3" />
+        <line x1="234" y1="106" x2="266" y2="158" stroke="#e2e8f0" strokeWidth="4" strokeLinecap="round" />
+        <line x1="243" y1="115" x2="266" y2="158" stroke="#e2e8f0" strokeWidth="4" strokeLinecap="round" />
+        <circle cx="266" cy="158" r="28" fill="none" stroke="#e2e8f0" strokeWidth="5" />
+        <circle cx="266" cy="158" r="5" fill="#94a3b8" />
+        {!mirror && (
+          <text x="266" y="205" textAnchor="middle" fontSize="9" fill="#94a3b8">
+            14 in — front
+          </text>
+        )}
+      </g>
+
+      {/* the bars — the forearms themselves, forward on the one
+          steering line (arms, fork, front leg) once the front end
+          deploys (Step 5). There is no separate handlebar. The item 95
+          mirror rides on the arm. */}
+      <g style={op(pose.armsBar)}>
+        <polyline points="218,128 233,122 247,117" fill="none" stroke="#e2e8f0" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="247" cy="117" r="3.5" fill="#e2e8f0" />
+        <line x1="234" y1="121" x2="237" y2="104" stroke="#94a3b8" strokeWidth="2.5" strokeLinecap="round" />
+        <ellipse cx="238" cy="99" rx="5" ry="7" fill="#991b1b" stroke="#fca5a5" strokeWidth="1.5" />
+        {!mirror && (
+          <text x="254" y="96" fontSize="8.5" fill="#94a3b8">
+            mirror — item 95
+          </text>
+        )}
+        {!mirror && (
+          <text x="254" y="124" fontSize="8.5" fill="#94a3b8">
+            arms = the bars
+          </text>
+        )}
+      </g>
+    </>
+  );
+  return (
+    <svg
+      viewBox="0 0 340 210"
+      className="mt-2 w-full"
+      role="img"
+      aria-label={
+        mirror
+          ? 'Evolve simulation schematic — side view, other side'
+          : 'Evolve simulation schematic — side view'
+      }
+    >
+      {mirror ? (
+        <g transform="translate(340 0) scale(-1 1)">{shapes}</g>
+      ) : (
+        shapes
+      )}
+    </svg>
+  );
+}
+
+// Turntable front view — drawn from the design record (blueprint
+// package, Dec 26, 2026): the moto form seen from the front. The 14 in
+// front wheel centered, the fork up to the steering head, the forearms
+// out as the bars with an item 95 mirror on each arm, the item 86
+// pedals low at the center, forward of the seat. Schematic only.
+function MotoFrontView() {
+  return (
+    <svg
+      viewBox="0 0 340 210"
+      className="mt-2 w-full"
+      role="img"
+      aria-label="Evolve turntable — front view, schematic"
+    >
+      <line x1="16" y1="186" x2="324" y2="186" stroke="#475569" strokeWidth="2" />
+      {/* pedals — item 86 crank set, low at center behind the wheel */}
+      <line x1="170" y1="150" x2="157" y2="159" stroke="#94a3b8" strokeWidth="3" strokeLinecap="round" />
+      <line x1="170" y1="150" x2="183" y2="141" stroke="#94a3b8" strokeWidth="3" strokeLinecap="round" />
+      <line x1="150" y1="159" x2="163" y2="159" stroke="#94a3b8" strokeWidth="3.5" strokeLinecap="round" />
+      <line x1="177" y1="141" x2="190" y2="141" stroke="#94a3b8" strokeWidth="3.5" strokeLinecap="round" />
+      <circle cx="170" cy="150" r="8" fill="none" stroke="#94a3b8" strokeWidth="2.5" />
+      {/* front wheel — 14 in */}
+      <circle cx="170" cy="158" r="28" fill="none" stroke="#e2e8f0" strokeWidth="5" />
+      <circle cx="170" cy="158" r="5" fill="#94a3b8" />
+      {/* fork */}
+      <line x1="163" y1="134" x2="156" y2="94" stroke="#e2e8f0" strokeWidth="4" strokeLinecap="round" />
+      <line x1="177" y1="134" x2="184" y2="94" stroke="#e2e8f0" strokeWidth="4" strokeLinecap="round" />
+      {/* the bars — forearms out to the grips, mirrors on the arms */}
+      <polyline points="158,97 126,104 102,110" fill="none" stroke="#e2e8f0" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+      <polyline points="182,97 214,104 238,110" fill="none" stroke="#e2e8f0" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
+      <line x1="100" y1="103" x2="100" y2="117" stroke="#e2e8f0" strokeWidth="4" strokeLinecap="round" />
+      <line x1="240" y1="103" x2="240" y2="117" stroke="#e2e8f0" strokeWidth="4" strokeLinecap="round" />
+      <line x1="114" y1="105" x2="108" y2="87" stroke="#94a3b8" strokeWidth="2.5" strokeLinecap="round" />
+      <ellipse cx="106" cy="82" rx="6" ry="8" fill="#991b1b" stroke="#fca5a5" strokeWidth="1.5" />
+      <line x1="226" y1="105" x2="232" y2="87" stroke="#94a3b8" strokeWidth="2.5" strokeLinecap="round" />
+      <ellipse cx="234" cy="82" rx="6" ry="8" fill="#991b1b" stroke="#fca5a5" strokeWidth="1.5" />
+      {/* tucked head — the docked phone at the steering head */}
+      <rect x="150" y="56" width="40" height="32" rx="4" fill="#0f172a" stroke="#e2e8f0" strokeWidth="2" />
+      <line x1="160" y1="73" x2="180" y2="73" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" />
+      <text x="36" y="78" fontSize="8.5" fill="#94a3b8">
+        mirror — item 95
+      </text>
+      <text x="30" y="134" fontSize="8.5" fill="#94a3b8">
+        forearms = the bars
+      </text>
+      <text x="200" y="170" fontSize="8.5" fill="#94a3b8">
+        pedals — item 86
+      </text>
+      <text x="170" y="205" textAnchor="middle" fontSize="9" fill="#94a3b8">
+        14 in — front
+      </text>
+    </svg>
+  );
+}
+
+// Turntable back view — drawn from the design record: the moto form
+// seen from behind. The 12 in rear wheel centered, the seat above it,
+// the SKERI taillight under the seat, and the black back structure —
+// 21 in wide, the widest surface on the unit — as the broad panel
+// above. Schematic only.
+function MotoBackView() {
+  return (
+    <svg
+      viewBox="0 0 340 210"
+      className="mt-2 w-full"
+      role="img"
+      aria-label="Evolve turntable — back view, schematic"
+    >
+      <line x1="16" y1="186" x2="324" y2="186" stroke="#475569" strokeWidth="2" />
+      {/* black back structure — 21 in wide (shell stock) */}
+      <rect x="78" y="28" width="184" height="70" rx="4" fill="#111827" stroke="#94a3b8" strokeWidth="2" />
+      <line x1="178" y1="38" x2="208" y2="88" stroke="#334155" strokeWidth="3" />
+      <line x1="200" y1="38" x2="230" y2="88" stroke="#334155" strokeWidth="3" />
+      <line x1="222" y1="38" x2="252" y2="88" stroke="#334155" strokeWidth="3" />
+      <text x="170" y="20" textAnchor="middle" fontSize="9" fill="#94a3b8">
+        black back structure — 21 in
+      </text>
+      {/* seat */}
+      <polygon points="138,102 202,102 206,114 134,114" fill="#334155" stroke="#e2e8f0" strokeWidth="1.5" />
+      {/* SKERI taillight — rides again in the street kit */}
+      <rect x="160" y="118" width="20" height="5" rx="2" fill="#ef4444" />
+      <text x="188" y="124" fontSize="8.5" fill="#94a3b8">
+        taillight — SKERI
+      </text>
+      {/* chain run to the rear hub */}
+      <line x1="188" y1="116" x2="188" y2="154" stroke="#94a3b8" strokeWidth="2.5" />
+      <circle cx="188" cy="162" r="6" fill="none" stroke="#e2e8f0" strokeWidth="2.5" />
+      {/* rear wheel — 12 in */}
+      <circle cx="170" cy="162" r="24" fill="none" stroke="#e2e8f0" strokeWidth="5" />
+      <circle cx="170" cy="162" r="5" fill="#94a3b8" />
+      <text x="170" y="205" textAnchor="middle" fontSize="9" fill="#94a3b8">
+        12 in — rear
+      </text>
+    </svg>
+  );
+}
 
 function EvolveVisual({
   sim,
@@ -153,11 +436,79 @@ function EvolveVisual({
   sim: EvolveSimulationState;
   onResetStep: (stepNo: number) => void;
 }) {
-  const v = simVisualState(sim);
-  const fade = (on: boolean) => ({
-    opacity: on ? 1 : 0,
-    transition: 'opacity 500ms ease',
-  });
+  // Animation — display progress between the model's poses. The true
+  // state (sim) is the target; the rAF loop below advances the display
+  // toward it one step at a time and settles exactly on it. Any new
+  // true state (a step, a reset, an interruption mid-flight) simply
+  // retargets the advance — the model is never overridden.
+  const [progress, setProgress] = useState<number[]>(() =>
+    TRANSFORMATION_SEQUENCE.map((step) =>
+      sim.appliedSteps.includes(step.step) ? 1 : 0,
+    ),
+  );
+  const progressRef = useRef(progress);
+  const targetRef = useRef<readonly number[]>(sim.appliedSteps);
+  targetRef.current = sim.appliedSteps;
+
+  useEffect(() => {
+    const target = targetRef.current;
+    const settledNow = progressRef.current.every(
+      (v, i) => v === (i < target.length ? 1 : 0),
+    );
+    if (settledNow) return;
+    let raf = 0;
+    let last: number | null = null;
+    const tick = (ts: number) => {
+      if (last === null) last = ts;
+      const dt = Math.min(100, ts - last);
+      last = ts;
+      const adv = simAnimAdvance(
+        progressRef.current,
+        targetRef.current,
+        dt,
+      );
+      if (
+        adv.progress.some((v, i) => v !== progressRef.current[i])
+      ) {
+        progressRef.current = adv.progress;
+        setProgress(adv.progress);
+      }
+      if (!adv.done) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [sim]);
+
+  const pose = simAnimPose(progress);
+  const v = simVisualState(simAnimDisplayState(sim, progress));
+  const settled = progress.every(
+    (val, i) => val === (i < sim.appliedSteps.length ? 1 : 0),
+  );
+
+  // Turntable — drawn views of the finished moto form. Available only
+  // when the model says the form is complete and the figure has
+  // settled on it; stepping away from the completed form exits back
+  // to the side view the model dictates.
+  const [spinView, setSpinView] = useState<SimSpinView>('side');
+  const [spinning, setSpinning] = useState(false);
+  const spinOk = simSpinAvailable(sim);
+  const canSpin = spinOk && settled;
+  useEffect(() => {
+    if (!spinOk) {
+      setSpinView('side');
+      setSpinning(false);
+    }
+  }, [spinOk]);
+  useEffect(() => {
+    if (!spinning || !canSpin) return;
+    const id = setInterval(
+      () => setSpinView((view) => simSpinNext(view)),
+      1600,
+    );
+    return () => clearInterval(id);
+  }, [spinning, canSpin]);
+  const view: SimSpinView = spinOk ? spinView : 'side';
+
   const phaseText =
     v.phase === 'biped'
       ? 'Biped — at rest'
@@ -177,103 +528,58 @@ function EvolveVisual({
       </div>
       <p className="mt-1 text-[11px] text-slate-500 leading-relaxed">
         Side-view schematic of the design record — the blueprint taking
-        place as the steps apply. It renders the simulation state only:
-        not the body, not live telemetry.
+        place as the steps apply, animated: the figure moves through
+        each step, one piece at a time, and the telemetry below follows
+        the step being shown. At the finished moto form the turntable
+        spins it through drawn front, back and other-side views from
+        the design record. It renders the simulation state only: not
+        the body, not live telemetry, not a 3D model.
       </p>
 
-      <svg
-        viewBox="0 0 340 210"
-        className="mt-2 w-full"
-        role="img"
-        aria-label="Evolve simulation schematic — side view"
-      >
-        {/* ground */}
-        <line x1="16" y1="186" x2="324" y2="186" stroke="#475569" strokeWidth="2" />
+      {view === 'front' ? (
+        <MotoFrontView />
+      ) : view === 'back' ? (
+        <MotoBackView />
+      ) : (
+        <SideFigure pose={pose} mirror={view === 'other-side'} />
+      )}
 
-        {/* pillars — down between Step 0 and Step 9, stowed otherwise */}
-        <g style={fade(v.pillarsDown)}>
-          <line x1="156" y1="122" x2="140" y2="184" stroke="#94a3b8" strokeWidth="4" strokeLinecap="round" />
-          <line x1="180" y1="122" x2="196" y2="184" stroke="#94a3b8" strokeWidth="4" strokeLinecap="round" />
-          <line x1="131" y1="184" x2="149" y2="184" stroke="#94a3b8" strokeWidth="3" strokeLinecap="round" />
-          <line x1="187" y1="184" x2="205" y2="184" stroke="#94a3b8" strokeWidth="3" strokeLinecap="round" />
-        </g>
-        <g style={fade(!v.pillarsDown)}>
-          <rect x="148" y="128" width="40" height="4" rx="2" fill="#475569" />
-        </g>
+      {/* Turntable controls — drawn views of the completed form. */}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          Turntable — drawn views, not a 3D model
+        </span>
+        <button
+          type="button"
+          onClick={() => setSpinning((s) => !s)}
+          disabled={!canSpin}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-100 bg-slate-700/60 hover:bg-slate-700 border border-slate-600/60 rounded-lg px-3 py-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <Play className="w-3.5 h-3.5" />
+          {spinning ? 'Stop spin' : 'Spin'}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setSpinning(false);
+            setSpinView((viewNow) => simSpinNext(viewNow));
+          }}
+          disabled={!canSpin}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-100 bg-slate-700/60 hover:bg-slate-700 border border-slate-600/60 rounded-lg px-3 py-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <StepForward className="w-3.5 h-3.5" />
+          Next view
+        </button>
+        <span className="text-xs text-slate-400">
+          View: {SIM_SPIN_LABELS[view]}
+          {canSpin
+            ? ''
+            : ' — the turntable unlocks at the finished moto form'}
+        </span>
+      </div>
 
-        {/* rear mount + 12 in rear wheel (Step 6) */}
-        <g style={fade(v.rearMounted)}>
-          <line x1="156" y1="121" x2="88" y2="162" stroke="#94a3b8" strokeWidth="4" strokeLinecap="round" />
-          <circle cx="88" cy="162" r="24" fill="none" stroke="#e2e8f0" strokeWidth="5" />
-          <circle cx="88" cy="162" r="5" fill="#94a3b8" />
-          <text x="88" y="205" textAnchor="middle" fontSize="9" fill="#94a3b8">
-            12 in — rear
-          </text>
-        </g>
-
-        {/* drive check ring (Step 9) */}
-        <g style={fade(v.driveChecked)}>
-          <circle cx="88" cy="162" r="32" fill="none" stroke="#34d399" strokeWidth="2" strokeDasharray="4 5" />
-          <polyline points="72,118 82,128 98,110" fill="none" stroke="#34d399" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-        </g>
-
-        {/* legs — standing, then folded to the peg line (Step 3) */}
-        <g style={fade(!v.legsFolded)}>
-          <polyline points="170,124 172,150 172,178 184,178" fill="none" stroke="#e2e8f0" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
-        </g>
-        <g style={fade(v.legsFolded)}>
-          <polyline points="164,124 142,131 163,140" fill="none" stroke="#e2e8f0" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
-        </g>
-
-        {/* pelvis — the fixed pivot block */}
-        <rect x="154" y="107" width="28" height="17" rx="2" fill="#334155" stroke="#94a3b8" strokeWidth="1.5" />
-
-        {/* chain line (Step 7) */}
-        <g style={fade(v.chainFitted)}>
-          <line x1="168" y1="117" x2="88" y2="156" stroke="#94a3b8" strokeWidth="2.5" />
-          <line x1="168" y1="131" x2="88" y2="168" stroke="#94a3b8" strokeWidth="2.5" />
-          <circle cx="168" cy="124" r="8" fill="none" stroke="#e2e8f0" strokeWidth="2.5" />
-          <circle cx="88" cy="162" r="6" fill="none" stroke="#e2e8f0" strokeWidth="2.5" />
-        </g>
-
-        {/* seat (Step 8) */}
-        <g style={fade(v.seatUp)}>
-          <polygon points="116,99 168,99 171,110 120,110" fill="#334155" stroke="#e2e8f0" strokeWidth="1.5" />
-        </g>
-
-        {/* tipping group — torso, head, arm; tips forward at Step 4 */}
-        <g transform={v.torsoTipped ? 'rotate(90 168 116)' : undefined}>
-          <rect x="155" y="58" width="26" height="52" rx="3" fill="#1e293b" stroke="#e2e8f0" strokeWidth="2" />
-          <line x1="155" y1="84" x2="181" y2="84" stroke="#475569" strokeWidth="1.5" />
-          <g style={fade(!v.headTucked)}>
-            <rect x="157" y="27" width="22" height="27" rx="4" fill="#0f172a" stroke="#e2e8f0" strokeWidth="2" />
-            <line x1="163" y1="42" x2="173" y2="42" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" />
-          </g>
-          <g style={fade(v.headTucked)}>
-            <rect x="152" y="41" width="30" height="15" rx="4" fill="#0f172a" stroke="#e2e8f0" strokeWidth="2" />
-          </g>
-          <g style={fade(!v.armsFolded)}>
-            <polyline points="180,66 187,88 185,107" fill="none" stroke="#e2e8f0" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
-          </g>
-          <g style={fade(v.armsFolded)}>
-            <polyline points="180,66 167,84 171,103" fill="none" stroke="#e2e8f0" strokeWidth="6" strokeLinecap="round" strokeLinejoin="round" />
-          </g>
-        </g>
-
-        {/* front end — fork + 14 in front wheel (Step 5) */}
-        <g style={fade(v.frontDeployed)}>
-          <line x1="178" y1="121" x2="266" y2="158" stroke="#94a3b8" strokeWidth="3" />
-          <line x1="234" y1="106" x2="266" y2="158" stroke="#e2e8f0" strokeWidth="4" strokeLinecap="round" />
-          <line x1="243" y1="115" x2="266" y2="158" stroke="#e2e8f0" strokeWidth="4" strokeLinecap="round" />
-          <circle cx="266" cy="158" r="28" fill="none" stroke="#e2e8f0" strokeWidth="5" />
-          <circle cx="266" cy="158" r="5" fill="#94a3b8" />
-          <text x="266" y="205" textAnchor="middle" fontSize="9" fill="#94a3b8">
-            14 in — front
-          </text>
-        </g>
-      </svg>
-
-      {/* Telemetry strip — every value from the model state. */}
+      {/* Telemetry strip — every value from the model state, following
+          the step the figure is showing while it moves. */}
       <dl className="mt-3 space-y-1.5 text-xs leading-relaxed">
         <div className="flex gap-2 flex-wrap">
           <dt className="text-slate-500 w-24 shrink-0">Phase</dt>
@@ -303,6 +609,14 @@ function EvolveVisual({
             {v.currentStep
               ? v.currentStep.gate
               : 'No gate verified yet — the sequence starts at Step 0.'}
+          </dd>
+        </div>
+        <div className="flex gap-2 flex-wrap">
+          <dt className="text-slate-500 w-24 shrink-0">Steering</dt>
+          <dd className="text-slate-300">
+            {v.frontDeployed
+              ? 'The forearms are the bars — one steering line: arms, fork, front leg. Mirrors (item 95) ride on the arms; there is no separate handlebar.'
+              : 'Arms at his sides — at Step 5 (Deploy the front end) the forearms become the bars Flip holds.'}
           </dd>
         </div>
         <div className="flex gap-2 flex-wrap">
