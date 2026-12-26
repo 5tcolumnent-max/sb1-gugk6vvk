@@ -1075,3 +1075,125 @@ export function simulationReport(
       requestBodyModeTransition('biped', 'moto').refused === true,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Visual state — the telemetry figure's derivation (Dec 26, 2026, additive)
+// ---------------------------------------------------------------------------
+//
+// Flip's addition to the simulation screen: a side-view schematic of the
+// design that folds as the steps are applied, with a telemetry strip
+// under it. The figure is a SCHEMATIC OF THE DESIGN RECORD, labeled
+// SIMULATION — it renders the same state this module already derives
+// and invents nothing: every flag below is a pure function of the
+// applied steps, the lock table is simLockStatuses /
+// simLockEngagementOrder read back unchanged, and the load figure is
+// the state's own loadCheck (the model's checkLoad, consulted at
+// Step 8). No new model, no new numbers.
+
+/** One step of the sequence, as the telemetry strip names it. */
+export interface SimVisualStep {
+  step: number;
+  title: string;
+  gate: string;
+}
+
+export interface SimVisualState {
+  /** How many steps are applied (0–10). */
+  stepsApplied: number;
+  phase: SimPhase;
+  /**
+   * Pillars down: Step 0 applied and Step 9 not yet — the pillars
+   * deploy at Step 0 and stow at Step 9 (stageTwo.ts sequence).
+   */
+  pillarsDown: boolean;
+  /** L12 stow-locked, exactly as simLockStatuses derives it. */
+  pillarsStowed: boolean;
+  /** Step 1 — hands stowed, arms folded along the torso sides. */
+  armsFolded: boolean;
+  /** Step 2 — head tucked flat against the torso top. */
+  headTucked: boolean;
+  /** Step 3 — legs folded back to the peg line. */
+  legsFolded: boolean;
+  /** Step 4 — torso tipped forward to the horizontal top-frame line. */
+  torsoTipped: boolean;
+  /** Step 5 — fork + front wheel (14 in) deployed at the front. */
+  frontDeployed: boolean;
+  /** Step 6 — rear wheel (12 in) mounted behind the pelvis. */
+  rearMounted: boolean;
+  /** Step 7 — pulley fitted, chain line on. */
+  chainFitted: boolean;
+  /** Step 8 — seat up on the torso/pelvis top line. */
+  seatUp: boolean;
+  /** Step 9 — drive check done; the simulated machine is rideable. */
+  driveChecked: boolean;
+  /** The last step applied, or null at rest. */
+  currentStep: SimVisualStep | null;
+  /** The next step the sequence will apply, or null when complete. */
+  nextStep: SimVisualStep | null;
+  /** Lock ids engaged so far, in the model's engagement order. */
+  engagedLocks: string[];
+  /** Every lock group's status, exactly as simLockStatuses derives it. */
+  lockStatuses: Record<string, SimLockStatus>;
+  /** The model's load check once Step 8 has consulted it, else null. */
+  loadCheck: LoadCheckResult | null;
+}
+
+/**
+ * Per-step reset (Flip, Dec 26, 2026): resetting step N rolls the
+ * simulation back to just before step N — that step and everything
+ * stacked on it come back, gates re-verified in reverse. Implemented
+ * purely as repeated simStepBack, the model's own de-evolve, so the
+ * reverse log lines and the Step 8 load-check clearing behave exactly
+ * as they do for a manual step back. Resetting a step that is not
+ * currently applied is a no-op (the panel disables that icon).
+ */
+export function simResetToBeforeStep(
+  state: EvolveSimulationState,
+  stepNo: number,
+): EvolveSimulationState {
+  if (stepNo < 0 || stepNo >= state.appliedSteps.length) return state;
+  let s = state;
+  while (s.appliedSteps.length > stepNo) s = simStepBack(s);
+  return s;
+}
+
+function visualStep(index: number | null): SimVisualStep | null {
+  if (index === null) return null;
+  const step = TRANSFORMATION_SEQUENCE[index];
+  return { step: step.step, title: step.title, gate: step.gate };
+}
+
+export function simVisualState(
+  state: EvolveSimulationState,
+): SimVisualState {
+  const applied = (stepNo: number) => state.appliedSteps.includes(stepNo);
+  const lockStatuses = simLockStatuses(state);
+  const lastIndex =
+    state.appliedSteps.length > 0
+      ? state.appliedSteps[state.appliedSteps.length - 1]
+      : null;
+  const nextIndex =
+    state.appliedSteps.length < TRANSFORMATION_SEQUENCE.length
+      ? state.appliedSteps.length
+      : null;
+  return {
+    stepsApplied: state.appliedSteps.length,
+    phase: state.phase,
+    pillarsDown: applied(0) && !applied(9),
+    pillarsStowed: lockStatuses['L12'] === 'stowed-locked',
+    armsFolded: applied(1),
+    headTucked: applied(2),
+    legsFolded: applied(3),
+    torsoTipped: applied(4),
+    frontDeployed: applied(5),
+    rearMounted: applied(6),
+    chainFitted: applied(7),
+    seatUp: applied(8),
+    driveChecked: applied(9),
+    currentStep: visualStep(lastIndex),
+    nextStep: visualStep(nextIndex),
+    engagedLocks: simLockEngagementOrder(state),
+    lockStatuses,
+    loadCheck: state.loadCheck,
+  };
+}
