@@ -29,6 +29,9 @@ import {
   simResetPlayback,
   simResetToBeforeStep,
   simRunAllPlayback,
+  simSmoothFrameAt,
+  simSmoothPose,
+  simSmoothRun,
   simSpinAvailable,
   simSpinNext,
   simTurntableAvailable,
@@ -39,6 +42,7 @@ import {
   simulationReport,
   type EvolveSimulationState,
   type SimAnimPose,
+  type SimSmoothRun,
   type SimSpinView,
   type SimForm,
   type SimStatStatus,
@@ -588,9 +592,11 @@ function MotoBackView({ pose }: { pose: SimAnimPose }) {
 
 function EvolveVisual({
   sim,
+  smoothProgress,
   onResetStep,
 }: {
   sim: EvolveSimulationState;
+  smoothProgress: number[] | null;
   onResetStep: (stepNo: number) => void;
 }) {
   // Animation — display progress between the model's poses. The true
@@ -607,7 +613,22 @@ function EvolveVisual({
   const targetRef = useRef<readonly number[]>(sim.appliedSteps);
   targetRef.current = sim.appliedSteps;
 
+  // Smooth full-sequence play (Flip, Dec 26, 2026): while the parent
+  // panel's smooth player is running, it hands down a frame of
+  // display progress per animation frame — one continuous sweep
+  // through the whole sequence instead of the stepped chase below.
+  // The mirror keeps this component's own progress on the same
+  // frames, so when the sweep ends (or is interrupted and the
+  // override lifts) the display is already sitting on the pose the
+  // sweep last showed, and the stepped chase resumes from there.
   useEffect(() => {
+    if (smoothProgress === null) return;
+    progressRef.current = smoothProgress;
+    setProgress(smoothProgress);
+  }, [smoothProgress]);
+
+  useEffect(() => {
+    if (smoothProgress !== null) return;
     const target = targetRef.current;
     const settledNow = progressRef.current.every(
       (v, i) => v === (i < target.length ? 1 : 0),
@@ -634,10 +655,23 @@ function EvolveVisual({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [sim]);
+  }, [sim, smoothProgress]);
 
-  const pose = simAnimPose(progress);
-  const v = simVisualState(simAnimDisplayState(sim, progress));
+  // While a smooth sweep is playing, the pose comes from the sweep's
+  // own frames (simSmoothPose — the run's single easing lives in the
+  // sweep, not inside each step); otherwise the stepped pose, exactly
+  // as before. Telemetry follows whichever progress is on screen,
+  // through the same display-state derivation.
+  const pose =
+    smoothProgress !== null
+      ? simSmoothPose(smoothProgress)
+      : simAnimPose(progress);
+  const v = simVisualState(
+    simAnimDisplayState(
+      sim,
+      smoothProgress !== null ? smoothProgress : progress,
+    ),
+  );
 
   // Turntable — drawn views of the CURRENT state, at every state
   // (Flip's ruling, Dec 26, 2026). Availability is the model's own
@@ -688,7 +722,10 @@ function EvolveVisual({
         the step being shown. At any point — standing, mid-fold, or
         finished — the turntable turns it through drawn front, back
         and other-side views of that same state, and the view you pick
-        stays picked while the steps change. It renders the simulation
+        stays picked while the steps change. Play full sequence runs
+        the whole thing the other way: one smooth sweep, like a video,
+        the figure flowing through every step at once — and the same
+        sweep in reverse unwinds it. It renders the simulation
         state only: not the body, not live telemetry, not a 3D model.
       </p>
 
@@ -871,6 +908,32 @@ export default function EvolveSimulationPanel() {
     createSimulation(),
   );
 
+  // Smooth full-sequence play (Flip, Dec 26, 2026) — the second run
+  // mode, beside the stepped playback below. One continuous sweep
+  // through the whole sequence, like a video: the model deals the
+  // run's true states (simSmoothRun — the same playback sequences
+  // the stepped mode deals), a rAF driver applies each one as the
+  // sweep passes its step boundary, and the visual renders the
+  // sweep's interpolated frames (simSmoothFrameAt) in whichever
+  // turntable view is picked. The model only ever holds a true step
+  // state — the last boundary the sweep fully passed — and the sweep
+  // ends exactly on the run's end state. Cancelling leaves the model
+  // on that settled state, and any other control acts on it from
+  // there. The stepped playback is untouched and stays the mode the
+  // step controls and the banner EVOLVE use.
+  const [smooth, setSmooth] = useState<SimSmoothRun | null>(null);
+  const smoothRef = useRef<SimSmoothRun | null>(null);
+  const smoothStartRef = useRef(0);
+  const smoothAppliedRef = useRef(0);
+  const [smoothProgress, setSmoothProgress] = useState<number[] | null>(
+    null,
+  );
+  const cancelSmooth = () => {
+    smoothRef.current = null;
+    setSmooth(null);
+    setSmoothProgress(null);
+  };
+
   // Run playback (Flip's phone-test fix, Dec 26, 2026). A full run
   // and a full unwind no longer replace the state in one jump: the
   // model's playback helpers (simRunAllPlayback / simResetPlayback)
@@ -884,6 +947,7 @@ export default function EvolveSimulationPanel() {
   const [playback, setPlayback] = useState<EvolveSimulationState[]>([]);
   const playbackRef = useRef<EvolveSimulationState[]>([]);
   const startPlayback = (states: EvolveSimulationState[]) => {
+    cancelSmooth();
     if (states.length === 0) return;
     const [first, ...rest] = states;
     setSim(first);
@@ -898,8 +962,63 @@ export default function EvolveSimulationPanel() {
     fn: (s: EvolveSimulationState) => EvolveSimulationState,
   ) => {
     cancelPlayback();
+    cancelSmooth();
     setSim(fn);
   };
+  const startSmooth = (direction: 'forward' | 'back') => {
+    cancelPlayback();
+    cancelSmooth();
+    const run = simSmoothRun(sim, direction);
+    if (!run) return;
+    smoothRef.current = run;
+    smoothAppliedRef.current = 0;
+    smoothStartRef.current = performance.now();
+    setSmooth(run);
+    setSmoothProgress(simSmoothFrameAt(run, 0).progress);
+  };
+  useEffect(() => {
+    if (!smooth) return;
+    let raf = 0;
+    const tick = () => {
+      const run = smoothRef.current;
+      if (!run) return;
+      const frame = simSmoothFrameAt(
+        run,
+        performance.now() - smoothStartRef.current,
+      );
+      // The model walks the run's true states as the sweep passes
+      // each step boundary — never ahead of the last boundary fully
+      // passed (frame.settledCount), never anything but the
+      // sequence's own states.
+      const target = Math.abs(frame.settledCount - run.fromCount);
+      while (smoothAppliedRef.current < target) {
+        const next = run.states[smoothAppliedRef.current];
+        smoothAppliedRef.current += 1;
+        if (next) setSim(next);
+      }
+      setSmoothProgress(frame.progress);
+      if (frame.done) {
+        // Land exactly: the run's last state IS the end state
+        // (simRunAll's going forward, the zero state coming back),
+        // and the final frame's progress is its binary pose. The
+        // override stays on that pose until the next control press
+        // lifts it — the visual is already settled there.
+        setSim(run.states[run.states.length - 1]);
+        smoothRef.current = null;
+        setSmooth(null);
+        return;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [smooth]);
+  const smoothDirection: 'forward' | 'back' | null =
+    smooth === null
+      ? null
+      : smooth.toCount > smooth.fromCount
+        ? 'forward'
+        : 'back';
   const playing = playback.length > 0;
   useEffect(() => {
     if (!playing) return;
@@ -1028,6 +1147,7 @@ export default function EvolveSimulationPanel() {
               if (queue.length > 0) startPlayback(queue);
               else {
                 cancelPlayback();
+                cancelSmooth();
                 setSim(simReset());
               }
             }}
@@ -1035,6 +1155,38 @@ export default function EvolveSimulationPanel() {
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reset simulation
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              smoothDirection === 'forward'
+                ? cancelSmooth()
+                : startSmooth('forward')
+            }
+            disabled={nextStep === null && smoothDirection === null}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-100 bg-slate-700/60 hover:bg-slate-700 border border-slate-600/60 rounded-lg px-3 py-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <Play className="w-3.5 h-3.5" />
+            {smoothDirection === 'forward'
+              ? 'Stop smooth play'
+              : 'Play full sequence'}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              smoothDirection === 'back'
+                ? cancelSmooth()
+                : startSmooth('back')
+            }
+            disabled={
+              sim.appliedSteps.length === 0 && smoothDirection === null
+            }
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-100 bg-slate-700/60 hover:bg-slate-700 border border-slate-600/60 rounded-lg px-3 py-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            <Play className="w-3.5 h-3.5" />
+            {smoothDirection === 'back'
+              ? 'Stop smooth play'
+              : 'Play full sequence in reverse'}
           </button>
         </div>
         <p className="mt-2 text-xs text-slate-400 leading-relaxed">
@@ -1059,6 +1211,7 @@ export default function EvolveSimulationPanel() {
       {/* Telemetry visual — directly under the simulation controls. */}
       <EvolveVisual
         sim={sim}
+        smoothProgress={smoothProgress}
         onResetStep={(stepNo) =>
           applyNow((s) => simResetToBeforeStep(s, stepNo))
         }
