@@ -8,7 +8,11 @@ import {
   FileText,
   KeyRound,
   DoorOpen,
+  Car,
+  Clock3,
+  Camera,
 } from 'lucide-react';
+import LearningLoopPanel from './LearningLoopPanel';
 import {
   REGISTRY_CLEARANCES,
   REGISTRY_CLEARANCE_ORDER,
@@ -24,14 +28,23 @@ import {
   REGISTRY_ID_ACTIVATION,
   REGISTRY_STATUSES,
   REGISTRY_STATUS_REASONS,
+  REGISTRY_DEPARTMENTS,
+  REGISTRY_VEHICLE_KINDS,
+  REGISTRY_ACCESS_POINT_KINDS,
+  REGISTRY_PHOTO_INTAKE_OUTCOMES,
   accessSummary,
   assignedEquipment,
   carriedEquipment,
   countFilledFingerSpots,
   countGroupEntries,
   entriesInGroup,
+  entryClassifications,
+  entryHrTimeEntries,
+  entryVehicles,
   hasSignatureFingerprintPair,
+  hrDailyRollup,
   isOwnerEntry,
+  registryClassificationById,
   validateRegistryCollection,
   type RegistryEntry,
   type RegistryEquipmentRecoveryState,
@@ -113,8 +126,15 @@ export default function RegistryPanel({
     group === 'all'
       ? visibleEntries.filter((entry) => !isOwnerEntry(entry))
       : visibleEntries;
+  const changeDates = list
+    .flatMap((entry) => (entry.changeLog ?? []).map((c) => c.at.slice(0, 10)))
+    .sort();
+  const rollupDate =
+    changeDates.length > 0 ? changeDates[changeDates.length - 1] : null;
+  const rollup = rollupDate ? hrDailyRollup(list, rollupDate) : [];
 
   return (
+    <>
     <div className="bg-slate-800/30 border border-slate-700/40 rounded-xl p-4 md:p-5">
       <div className="flex items-center gap-3 flex-wrap">
         <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-slate-800 border border-slate-700/60">
@@ -152,6 +172,33 @@ export default function RegistryPanel({
         passkey-confirmed okay, and the outcome — recovered or
         outstanding — is logged on the card.
       </p>
+
+      <div className="mt-3">
+        <p className="text-[10px] text-slate-500 uppercase tracking-wider">
+          Departments — the ten departments classifications sit in
+        </p>
+        <div className="flex flex-wrap gap-1.5 mt-2">
+          {REGISTRY_DEPARTMENTS.map((dept) => (
+            <span
+              key={dept.id}
+              className="text-[10px] font-semibold border rounded-full px-2.5 py-1 text-slate-400 bg-slate-400/5 border-slate-700/40"
+            >
+              {dept.label}
+            </span>
+          ))}
+        </div>
+        <p className="text-[10px] text-slate-600 mt-2">
+          Classifications are multiple and tap-to-select — all of them
+          show on the face card, and a position can carry a hire-open
+          marker. Principal Investigator goes on Flip&rsquo;s entry
+          automatically; his is the only entry with that option. Registry
+          photos follow the live-picture rule: a real live picture, eyes
+          open — a check that passes means no bad signs were detected,
+          never certainty. HR time and payroll live on the face card as
+          record-keeping only — nothing here files taxes or withholds
+          anything.
+        </p>
+      </div>
 
       {issues.length > 0 && (
         <div className="mt-3 bg-red-900/20 border border-red-700/40 rounded-lg px-3 py-2">
@@ -230,7 +277,39 @@ export default function RegistryPanel({
           )}
         </>
       )}
+
+      {rollupDate && (
+        <div className="mt-4">
+          <p className="text-[10px] text-slate-500 uppercase tracking-wider flex items-center gap-1">
+            <Clock3 className="w-3 h-3" /> End-of-day HR rollup — {rollupDate}
+          </p>
+          <p className="text-[10px] text-slate-600 mt-1">
+            Only that day&rsquo;s changes, in order. HR records are a
+            separate lane from DOE records.
+          </p>
+          {rollup.length === 0 ? (
+            <p className="text-[11px] text-slate-500 mt-2">
+              No changes recorded that day.
+            </p>
+          ) : (
+            <ul className="mt-2 space-y-1">
+              {rollup.map((item, idx) => (
+                <li
+                  key={`${item.entryId}-${item.at}-${idx}`}
+                  className="text-[11px] text-slate-400 leading-snug"
+                >
+                  <span className="text-slate-300">{item.entryName}</span>
+                  {' — '}
+                  {item.summary}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </div>
+    <LearningLoopPanel />
+    </>
   );
 }
 
@@ -249,6 +328,10 @@ function RegistryFaceCard({ entry }: { entry: RegistryEntry }) {
   const summary = accessSummary(entry);
   const assignedPieces = assignedEquipment(entry);
   const carriedPieces = carriedEquipment(entry);
+  const classifications = entryClassifications(entry);
+  const vehicles = entryVehicles(entry);
+  const hrTime = entryHrTimeEntries(entry);
+  const hrPayroll = entry.hrPayroll;
   const spotById = new Map<RegistryFingerId, string | null>(
     entry.fingerprints.map((spot) => [spot.finger, spot.padCropImageRef]),
   );
@@ -300,6 +383,33 @@ function RegistryFaceCard({ entry }: { entry: RegistryEntry }) {
           {entry.classification && (
             <p className="text-[11px] text-slate-300 mt-1.5">
               Classification: {entry.classification}
+            </p>
+          )}
+          {classifications.length > 0 && (
+            <div className="flex flex-wrap gap-1 mt-1.5">
+              {classifications.map((sel) => {
+                const info = registryClassificationById(sel.classificationId);
+                return (
+                  <span
+                    key={sel.classificationId}
+                    className="text-[9px] font-semibold border rounded-full px-1.5 py-px text-violet-300 bg-violet-400/10 border-violet-400/30"
+                  >
+                    {info?.label ?? sel.classificationId}
+                    {sel.hireOpen ? ' · hire open' : ''}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+          {entry.photoIntake && (
+            <p className="text-[10px] text-slate-500 mt-1.5 flex items-center gap-1">
+              <Camera className="w-3 h-3 shrink-0" />
+              Live-picture check:{' '}
+              {REGISTRY_PHOTO_INTAKE_OUTCOMES[entry.photoIntake.outcome].label}
+              {entry.photoIntake.outcome === 'rejected' &&
+              entry.photoIntake.reason
+                ? ` — ${entry.photoIntake.reason}`
+                : ''}
             </p>
           )}
           {entry.status === 'hired' && entry.jobTitle && (
@@ -556,7 +666,23 @@ function RegistryFaceCard({ entry }: { entry: RegistryEntry }) {
                 key={point.id}
                 className="text-[11px] text-slate-300 leading-snug flex items-baseline justify-between gap-2"
               >
-                <span>{point.name}</span>
+                <span>
+                  {point.name}
+                  {(point.kind || point.securityLevel) && (
+                    <span className="text-slate-500">
+                      {' '}
+                      ·{' '}
+                      {point.kind
+                        ? point.kind === 'vehicle' && point.vehicleKind
+                          ? REGISTRY_VEHICLE_KINDS[point.vehicleKind].label
+                          : REGISTRY_ACCESS_POINT_KINDS[point.kind].label
+                        : ''}
+                      {point.securityLevel
+                        ? `${point.kind ? ' · ' : ''}Level ${point.securityLevel}`
+                        : ''}
+                    </span>
+                  )}
+                </span>
                 <span
                   className={`text-[9px] font-semibold border rounded-full px-1.5 py-px shrink-0 ${
                     point.access === 'restricted'
@@ -569,6 +695,74 @@ function RegistryFaceCard({ entry }: { entry: RegistryEntry }) {
               </li>
             ))}
           </ul>
+        </div>
+      )}
+
+      {vehicles.length > 0 && (
+        <div className="mt-3">
+          <p className="text-[10px] text-slate-500 uppercase tracking-wider flex items-center gap-1">
+            <Car className="w-3 h-3" /> Vehicle Registry — matched to this card
+          </p>
+          <ul className="mt-1 space-y-1">
+            {vehicles.map((vehicle) => (
+              <li
+                key={vehicle.id}
+                className="text-[11px] text-slate-300 leading-snug flex items-baseline justify-between gap-2"
+              >
+                <span>
+                  {vehicle.name}
+                  <span className="text-slate-500">
+                    {' '}
+                    · {REGISTRY_VEHICLE_KINDS[vehicle.kind].label}
+                  </span>
+                </span>
+                <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                  {vehicle.serialNumber ||
+                    'All access allowed — no serial number needed'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {(hrTime.length > 0 || hrPayroll) && (
+        <div className="mt-3">
+          <p className="text-[10px] text-slate-500 uppercase tracking-wider flex items-center gap-1">
+            <Clock3 className="w-3 h-3" /> HR — time &amp; payroll (record only)
+          </p>
+          {hrTime.length > 0 && (
+            <ul className="mt-1 space-y-1">
+              {hrTime.map((t) => (
+                <li
+                  key={t.id}
+                  className="text-[11px] text-slate-400 leading-snug"
+                >
+                  In {new Date(t.clockInAt).toLocaleString()} ·{' '}
+                  {t.clockOutAt
+                    ? `Out ${new Date(t.clockOutAt).toLocaleString()}`
+                    : 'still clocked in'}
+                  {t.note ? <span className="text-slate-500"> · {t.note}</span> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          {hrPayroll &&
+            (hrPayroll.payrollId ||
+              hrPayroll.position ||
+              hrPayroll.taxFigures.socialSecurity ||
+              hrPayroll.taxFigures.medicare ||
+              hrPayroll.taxFigures.federalWithholding ||
+              hrPayroll.taxFigures.stateWithholding) && (
+              <p className="text-[11px] text-slate-400 leading-snug mt-1">
+                {hrPayroll.position ? `${hrPayroll.position} · ` : ''}
+                {hrPayroll.payrollId ? `Payroll ${hrPayroll.payrollId} · ` : ''}
+                Figures as recorded — SS {hrPayroll.taxFigures.socialSecurity || '—'} ·
+                Medicare {hrPayroll.taxFigures.medicare || '—'} · Federal{' '}
+                {hrPayroll.taxFigures.federalWithholding || '—'} · State{' '}
+                {hrPayroll.taxFigures.stateWithholding || '—'}
+              </p>
+            )}
         </div>
       )}
 
