@@ -1,0 +1,1077 @@
+// Prototype One — Stage Two EVOLVE SIMULATION model.
+// Flip's spec, Dec 26, 2026, 12:33 PM ET: a simulation screen for the
+// Evolve sequence that (1) runs the fold as a step-through simulation,
+// (2) keeps track of ALL his systems operating as a bike while it runs,
+// the way the mechanical page (Power State + Feed & Voice) tracks his
+// physical body, (3) shows his stats for every mechanism and system, and
+// (4) verifies everything against the design record on BOTH
+// configurations — Prototype One (biped) and Stage Two Evolve (bike).
+//
+// WHAT THIS IS: a simulation of a design, driven entirely by the merged
+// Stage Two knowledge model (src/lib/stageTwo.ts) — its 10-step gated
+// sequence, its 13 lock groups, its checkLoad rule, its street kit and
+// harness data. Every value on the systems board is a DESIGN RECORD
+// value, labeled SIMULATION. There is no telemetry here: nothing reads a
+// sensor, a body, or a network feed, and no number is invented — where
+// the design record has no number, the board says UNKNOWN or
+// SET AT BUILD and the system is FLAGGED, never passed over silently.
+//
+// WHAT THIS IS NOT: an execution path. The real capability constant in
+// stageTwo.ts stays 'design_only'; this module never calls, wraps, or
+// alters requestBodyModeTransition, and running a simulation to its end
+// leaves TRANSFORMATION_CAPABILITY and CURRENT_BODY_MODE exactly as they
+// were. The simulation walks the paper sequence; Rex's body does not
+// move. Coding the real Evolve command comes last, after the sequence is
+// proven by hand, lock by lock, and Flip rules (design draft §5).
+//
+// SOURCES (every stat below traces to the design record):
+//   - src/lib/stageTwo.ts (the merged model; itself sourced from Luna's
+//     Stage Two Transformation Design Draft + the Harness Fusion
+//     Cross-Reference, both Dec 26, 2026).
+//   - brain-start-integration-spec.md (power states, rails, voice chain,
+//     feed model — the biped-side systems the mechanical page tracks).
+//   - printer-casing-patterns-2026-12-26.md (Color Code Conduct: the six
+//     systems; final color-to-system mapping is Flip's ruling, pending).
+
+import {
+  CHAIN_LINE,
+  CURRENT_BODY_MODE,
+  EVOLVE_COMMAND,
+  LOAD_FIGURES,
+  LOCK_GROUPS,
+  MAX_LOAD_LB,
+  STREET_KIT,
+  TRANSFORMATION_CAPABILITY,
+  TRANSFORMATION_REFUSAL_REASON,
+  TRANSFORMATION_SEQUENCE,
+  VOLTAGE_DOMAINS,
+  checkLoad,
+  requestBodyModeTransition,
+  type LoadCheckResult,
+  type RexBodyMode,
+} from './stageTwo';
+
+// ---------------------------------------------------------------------------
+// Simulation labeling — every surface of this module carries it
+// ---------------------------------------------------------------------------
+
+/** The one-word label every simulated value carries. */
+export const SIMULATION_LABEL = 'SIMULATION';
+
+/** The plain statement the panel shows: what this screen is and is not. */
+export const SIMULATION_DISCLAIMER =
+  'SIMULATION — this screen runs the Stage Two design on paper, step by ' +
+  'step, against the design record. It is not Rex’s body moving, and it ' +
+  'is not live telemetry: no sensor, body, or network feed reaches this ' +
+  'module. The real Evolve capability stays design_only — the model’s ' +
+  'own transition function still refuses the real thing: “' +
+  TRANSFORMATION_REFUSAL_REASON +
+  '”';
+
+// ---------------------------------------------------------------------------
+// The stepper — walks TRANSFORMATION_SEQUENCE, and back down it
+// ---------------------------------------------------------------------------
+
+export type SimPhase = 'biped' | 'in-progress' | 'moto';
+export type SimDirection = 'evolve' | 'de-evolve' | null;
+
+/** Sim lock states. L12 (pillars) is stow-locked at rest in both forms. */
+export type SimLockStatus = 'clear' | 'engaged' | 'stowed-locked';
+
+export interface EvolveSimulationState {
+  /** Evolve steps applied so far, ascending (a prefix of 0..9). */
+  appliedSteps: number[];
+  phase: SimPhase;
+  /** Direction of the last step taken; null at rest. */
+  direction: SimDirection;
+  /** The design load case, consulted when Step 8 (Seat up) is applied. */
+  loadCheck: LoadCheckResult | null;
+  /** Narration lines, each already labeled SIMULATION. */
+  log: string[];
+}
+
+export function createSimulation(): EvolveSimulationState {
+  return {
+    appliedSteps: [],
+    phase: 'biped',
+    direction: null,
+    loadCheck: null,
+    log: [
+      SIMULATION_LABEL +
+        ' — at rest in the biped form. The Evolve sequence (steps 0–9) ' +
+        'can be walked on paper from here; the body does not move.',
+    ],
+  };
+}
+
+function phaseFor(appliedSteps: number[]): SimPhase {
+  if (appliedSteps.length === 0) return 'biped';
+  if (appliedSteps.length === TRANSFORMATION_SEQUENCE.length) return 'moto';
+  return 'in-progress';
+}
+
+/**
+ * Lock statuses derived purely from the applied steps — the same table
+ * the gates name. L12 deploys at Step 0 and stows (locked) at Step 9;
+ * at rest it reads stowed-locked, its riding/biped state.
+ */
+export function simLockStatuses(
+  state: EvolveSimulationState,
+): Record<string, SimLockStatus> {
+  const statuses: Record<string, SimLockStatus> = {};
+  for (const group of LOCK_GROUPS) statuses[group.id] = 'clear';
+  statuses['L12'] = 'stowed-locked';
+  for (const stepNo of state.appliedSteps) {
+    const step = TRANSFORMATION_SEQUENCE[stepNo];
+    for (const id of step.gateLockIds) {
+      if (id === 'L12' && stepNo === 9) {
+        statuses[id] = 'stowed-locked';
+      } else {
+        statuses[id] = 'engaged';
+      }
+    }
+  }
+  return statuses;
+}
+
+/** Lock ids in the order the sequence first engages them. */
+export function simLockEngagementOrder(
+  state: EvolveSimulationState,
+): string[] {
+  const order: string[] = [];
+  for (const stepNo of state.appliedSteps) {
+    for (const id of TRANSFORMATION_SEQUENCE[stepNo].gateLockIds) {
+      if (!order.includes(id)) order.push(id);
+    }
+  }
+  return order;
+}
+
+/** The design load case the simulation checks at Step 8 (Seat up). */
+export const SIM_LOAD_CASE = {
+  riderLb: LOAD_FIGURES.riderTopLb,
+  cargoLb:
+    LOAD_FIGURES.combinedWorstCaseLb.high - LOAD_FIGURES.riderTopLb,
+  note:
+    'Worst case from the design record: rider at his 145 lb top + Rex ' +
+    'at the estimate + gear ≈ ' +
+    LOAD_FIGURES.combinedWorstCaseLb.high +
+    ' lb combined, against the ' +
+    MAX_LOAD_LB +
+    ' lb rating.',
+} as const;
+
+export function simStepForward(
+  state: EvolveSimulationState,
+): EvolveSimulationState {
+  if (state.appliedSteps.length >= TRANSFORMATION_SEQUENCE.length) {
+    return state; // already fully evolved (in simulation) — no-op
+  }
+  const step = TRANSFORMATION_SEQUENCE[state.appliedSteps.length];
+  const appliedSteps = [...state.appliedSteps, step.step];
+  const loadCheck =
+    step.step === 8
+      ? checkLoad(SIM_LOAD_CASE.riderLb, SIM_LOAD_CASE.cargoLb)
+      : state.loadCheck;
+  const lines = [
+    SIMULATION_LABEL +
+      ' — Step ' +
+      step.step +
+      ' applied: ' +
+      step.title +
+      '. Gate (simulated): ' +
+      step.gate,
+  ];
+  if (step.step === 8 && loadCheck) {
+    lines.push(
+      SIMULATION_LABEL +
+        ' — load check consulted at the seat press: ' +
+        loadCheck.totalLb +
+        ' lb against the ' +
+        loadCheck.limitLb +
+        ' lb cap — ' +
+        (loadCheck.passes
+          ? 'PASSES, margin ' + loadCheck.marginLb + ' lb.'
+          : 'FAILS by ' + Math.abs(loadCheck.marginLb) + ' lb.'),
+    );
+  }
+  if (step.step === 9) {
+    lines.push(
+      SIMULATION_LABEL +
+        ' — evolution complete ON PAPER: biped → e-moto, all ' +
+        LOCK_GROUPS.length +
+        ' lock groups engaged or stow-locked. The real capability is ' +
+        'unchanged: ' +
+        TRANSFORMATION_CAPABILITY +
+        '.',
+    );
+  }
+  return {
+    appliedSteps,
+    phase: phaseFor(appliedSteps),
+    direction: 'evolve',
+    loadCheck,
+    log: [...state.log, ...lines],
+  };
+}
+
+export function simStepBack(
+  state: EvolveSimulationState,
+): EvolveSimulationState {
+  if (state.appliedSteps.length === 0) return state; // at rest — no-op
+  const removed = state.appliedSteps[state.appliedSteps.length - 1];
+  const step = TRANSFORMATION_SEQUENCE[removed];
+  const appliedSteps = state.appliedSteps.slice(0, -1);
+  return {
+    appliedSteps,
+    phase: phaseFor(appliedSteps),
+    direction: 'de-evolve',
+    loadCheck: removed === 8 ? null : state.loadCheck,
+    log: [
+      ...state.log,
+      SIMULATION_LABEL +
+        ' — Step ' +
+        step.step +
+        ' read in reverse (de-evolve): ' +
+        step.title +
+        '. Gate re-verified in reverse (simulated): ' +
+        step.gate,
+    ],
+  };
+}
+
+export function simRunAll(
+  state: EvolveSimulationState,
+): EvolveSimulationState {
+  let s = state;
+  while (s.appliedSteps.length < TRANSFORMATION_SEQUENCE.length) {
+    s = simStepForward(s);
+  }
+  return s;
+}
+
+export function simRunBack(
+  state: EvolveSimulationState,
+): EvolveSimulationState {
+  let s = state;
+  while (s.appliedSteps.length > 0) s = simStepBack(s);
+  return s;
+}
+
+export function simReset(): EvolveSimulationState {
+  return createSimulation();
+}
+
+// ---------------------------------------------------------------------------
+// The systems board — both configurations, checked against the record
+// ---------------------------------------------------------------------------
+
+/**
+ * Stat provenance. 'design' = the design record states a value.
+ * 'unknown' = the record says UNKNOWN / UNVERIFIED / NOT SPECIFIED.
+ * 'set_at_build' = the record defers it (SET AT BUILD, pending a ruling,
+ * not yet on hand). 'fault' = a known fault or unproven gate on record.
+ * Anything but 'design' flags its system — named, never passed silently.
+ */
+export type SimStatStatus = 'design' | 'unknown' | 'set_at_build' | 'fault';
+
+export interface SimStat {
+  label: string;
+  /** The design-record value, or the honest gap where there is none. */
+  value: string;
+  status: SimStatStatus;
+}
+
+export type SimForm = 'biped' | 'moto';
+
+export type SimSystemVerdict = 'pass' | 'flagged';
+
+export interface SimSystem {
+  id: string;
+  name: string;
+  /** 'color-code' = one of the six Color Code Conduct systems. */
+  group: 'color-code' | 'bike';
+  stats: Record<SimForm, SimStat[]>;
+}
+
+export interface SimSystemCheck {
+  systemId: string;
+  systemName: string;
+  form: SimForm;
+  verdict: SimSystemVerdict;
+  /** The stat labels that flagged this system (empty on a pass). */
+  flaggedStats: string[];
+  stats: SimStat[];
+}
+
+/**
+ * The six Color Code Conduct systems (printer-casing-patterns, Dec 26,
+ * 2026). The conduct keeps the established color language — the Dec 16
+ * mood code, the servo-horn code (item 166), the black + red shells,
+ * black as base — and the FINAL color-to-system mapping is Flip's
+ * ruling, still pending. No per-system color is asserted here.
+ */
+export const COLOR_CODE_SYSTEMS = [
+  { id: 'power', name: 'Power' },
+  { id: 'brain', name: 'Brain / control' },
+  { id: 'motion', name: 'Motion (servos)' },
+  { id: 'voice', name: 'Voice / audio' },
+  { id: 'vision', name: 'Vision / senses' },
+  { id: 'safety', name: 'Safety / security' },
+] as const;
+
+export const COLOR_CODE_NOTE =
+  'Six systems under the Color Code Conduct (Dec 26, 2026): Power · ' +
+  'Brain/control · Motion · Voice/audio · Vision/senses · ' +
+  'Safety/security. Final color-to-system mapping is Flip’s ruling — ' +
+  'pending; this board asserts no per-system color.';
+
+const driveDomain = VOLTAGE_DOMAINS[0];
+const secondaryDomain = VOLTAGE_DOMAINS[1];
+const taillight = STREET_KIT.find((i) => i.id === 'skeri-lights');
+
+export const SIM_SYSTEMS: SimSystem[] = [
+  {
+    id: 'power',
+    name: 'Power',
+    group: 'color-code',
+    stats: {
+      biped: [
+        {
+          label: 'Power states',
+          value:
+            'Off / Powered — Inert / Active. Active only on the body’s ' +
+            'R307 fingerprint match (brain-start spec §1).',
+          status: 'design',
+        },
+        {
+          label: 'Servo rails',
+          value:
+            '7.4V 2S (8.4V max), fused, one rail per PCA9685 (design ' +
+            'record).',
+          status: 'design',
+        },
+        {
+          label: 'Overcurrent protection',
+          value:
+            'INA219 on the servo rails — sustained overcurrent drops ' +
+            'the body back to inert behavior and reports.',
+          status: 'design',
+        },
+        {
+          label: 'Emergency shutdown',
+          value:
+            'Manual switch (register item 179) through a relay — forces ' +
+            'Off from any state, no authentication.',
+          status: 'design',
+        },
+      ],
+      moto: [
+        {
+          label: 'Drive pack',
+          value: 'Item 1 — 48V 21Ah (SKERI), on the factory loom.',
+          status: 'design',
+        },
+        {
+          label: 'Controller',
+          value: 'Item 3 — 48V 70A.',
+          status: 'design',
+        },
+        {
+          label: 'Hub motor',
+          value: 'Item 2 — 2000W, peak 3200W.',
+          status: 'design',
+        },
+        {
+          label: 'Domain separation',
+          value:
+            driveDomain.label +
+            ' and the ' +
+            secondaryDomain.label +
+            ' are NEVER power-merged; each keeps its own return path.',
+          status: 'design',
+        },
+        {
+          label: '48V→12V conversion feed',
+          value:
+            'Item 18’s conversion set as specced lists ~8V and 5V ' +
+            'outputs and NO 12V output yet — the buy spec must be ' +
+            'extended when converter sizing is known.',
+          status: 'set_at_build',
+        },
+      ],
+    },
+  },
+  {
+    id: 'brain',
+    name: 'Brain / control',
+    group: 'color-code',
+    stats: {
+      biped: [
+        {
+          label: 'Body brain',
+          value: 'ESP32 #1 (body brain); ESP32 #2 is the station rig.',
+          status: 'design',
+        },
+        {
+          label: 'Servo drivers',
+          value: 'PCA9685 boards, one fused rail each.',
+          status: 'design',
+        },
+        {
+          label: 'Feed states',
+          value:
+            'Online / offline phone-fed / no feed. No feed state can ' +
+            'power Rex or set him Active (feed model, Dec 22, 2026).',
+          status: 'design',
+        },
+        {
+          label: 'Activation rule',
+          value:
+            'App sign-in never activates the body — only the body’s ' +
+            'R307 fingerprint match does.',
+          status: 'design',
+        },
+      ],
+      moto: [
+        {
+          label: 'Evolve command',
+          value:
+            'Known — command word “' +
+            EVOLVE_COMMAND +
+            '”. Capability: ' +
+            TRANSFORMATION_CAPABILITY +
+            '; the command cannot execute.',
+          status: 'design',
+        },
+        {
+          label: 'Governing gates',
+          value:
+            'The fingerprint power gate and the manual emergency ' +
+            'shutdown govern the moto form exactly as they govern the ' +
+            'biped (sequence preconditions).',
+          status: 'design',
+        },
+        {
+          label: 'Deployment agent (Steps 5–7)',
+          value:
+            'UNKNOWN — whether Rex’s own joints perform the fork, ' +
+            'wheel, and chain mounts, or Flip’s hands fit them, is not ' +
+            'settled in any file (Moon Q1).',
+          status: 'unknown',
+        },
+      ],
+    },
+  },
+  {
+    id: 'motion',
+    name: 'Motion (servos)',
+    group: 'color-code',
+    stats: {
+      biped: [
+        {
+          label: 'Powered joints',
+          value:
+            '38 — spine 1, waist 1, neck 2, arms 22 (incl. 12 finger ' +
+            'joints), legs 12 (blueprint servo map).',
+          status: 'design',
+        },
+        {
+          label: 'Joint ranges',
+          value:
+            'UNKNOWN — no file records a range of motion in degrees ' +
+            'for any joint.',
+          status: 'unknown',
+        },
+      ],
+      moto: [
+        {
+          label: 'Fold positions',
+          value:
+            'Spine tipped to the top-frame position (≈90°, DERIVED), ' +
+            'waist neutral, legs folded to the peg line, arms flat ' +
+            'along the torso sides as the steering.',
+          status: 'design',
+        },
+        {
+          label: 'Fold clearances',
+          value:
+            'SET AT BUILD — joint-center segment lengths are set at ' +
+            'build; the knee fold is the tightest clearance problem ' +
+            'in the design (draft §1).',
+          status: 'set_at_build',
+        },
+        {
+          label: 'Joint ranges',
+          value:
+            'UNKNOWN — no file records a range of motion in degrees ' +
+            'for any joint.',
+          status: 'unknown',
+        },
+      ],
+    },
+  },
+  {
+    id: 'voice',
+    name: 'Voice / audio',
+    group: 'color-code',
+    stats: {
+      biped: [
+        {
+          label: 'Hearing',
+          value:
+            'Shotgun mic (item 68) via USB-C adapter (item 87) + ' +
+            'INMP441 array ×5 (item 158).',
+          status: 'design',
+        },
+        {
+          label: 'Speaking',
+          value:
+            'Joha JDS800 (item 8) → 4-inch 5W main voice (item 10), ' +
+            '8Ω 1W tweeter (item 11), JDS800 subwoofer (item 9).',
+          status: 'design',
+        },
+        {
+          label: 'Item 8 charge port',
+          value:
+            'KNOWN FAULT — the JDS800’s DC 5V charge port is its only ' +
+            'fault; repair owed in the voice phase.',
+          status: 'fault',
+        },
+        {
+          label: 'Hub voice on Flip’s phone',
+          value:
+            'Speak-on-arrival NOT PROVEN — the Hub voice gate is open ' +
+            '(Dec 26 test: texts landed, the phone speaker stayed ' +
+            'silent; retest deferred by Flip to Dec 27).',
+          status: 'fault',
+        },
+      ],
+      moto: [
+        {
+          label: 'Voice chain in moto form',
+          value:
+            'Unchanged — the same hearing/speaking chain rides in ' +
+            'both forms; nothing in the record reassigns it.',
+          status: 'design',
+        },
+        {
+          label: 'Item 8 charge port',
+          value:
+            'KNOWN FAULT — carries into this form until the voice-' +
+            'phase repair.',
+          status: 'fault',
+        },
+      ],
+    },
+  },
+  {
+    id: 'vision',
+    name: 'Vision / senses',
+    group: 'color-code',
+    stats: {
+      biped: [
+        {
+          label: 'Face',
+          value:
+            'The docked phone IS the display — expression smile on ' +
+            'the Rex-app background.',
+          status: 'design',
+        },
+        {
+          label: 'Head cameras',
+          value:
+            'W-formation array — five lenses, center larger, behind ' +
+            'clear domes (item 108); ESP32-S3-CAM ×2 (item 167).',
+          status: 'design',
+        },
+        {
+          label: 'Distance / balance / touch senses',
+          value:
+            'HC-SR04 ultrasonics (item 154) · MPU-6050 (item 153) · ' +
+            'FSR402 foot sensors (item 155).',
+          status: 'design',
+        },
+      ],
+      moto: [
+        {
+          label: 'Head in moto form',
+          value:
+            'Tucked flat against the torso top (Step 2, lock L11); ' +
+            'the docked phone’s face is protected against the torso.',
+          status: 'design',
+        },
+        {
+          label: 'Camera operation in moto form',
+          value:
+            'NOT SPECIFIED in the design record — no moto-form camera ' +
+            'arrangement is recorded.',
+          status: 'unknown',
+        },
+        {
+          label: 'Rider rear view',
+          value:
+            'Item 95 mirrors on the arms — the rider’s mirrors; a ' +
+            'mirror is never Rex’s primary rear eye.',
+          status: 'design',
+        },
+      ],
+    },
+  },
+  {
+    id: 'safety',
+    name: 'Safety / security',
+    group: 'color-code',
+    stats: {
+      biped: [
+        {
+          label: 'Activation gate',
+          value:
+            'R307 fingerprint module (item 177): power up AND down ' +
+            'through Flip’s fingerprint; the manual emergency ' +
+            'shutdown is the standing exception.',
+          status: 'design',
+        },
+        {
+          label: 'FDA rule',
+          value:
+            'Everything project-wide meets the FDA standard for air ' +
+            'quality/safety — this configuration in full, in both ' +
+            'forms.',
+          status: 'design',
+        },
+      ],
+      moto: [
+        {
+          label: 'Governing gates',
+          value:
+            'Same fingerprint gate + emergency shutdown; the shutdown ' +
+            'is tested from the moto form at Gate 9 before the ' +
+            'pillars stow.',
+          status: 'design',
+        },
+        {
+          label: 'Brake cutoffs',
+          value:
+            'On the SKERI factory loom in their native connections — ' +
+            'the harness is intact and untouched (confirmed by Flip, ' +
+            'Dec 26, 2026).',
+          status: 'design',
+        },
+        {
+          label: 'Steering lock',
+          value: 'FORBIDDEN — the steering is never locked, ever.',
+          status: 'design',
+        },
+      ],
+    },
+  },
+  {
+    id: 'drive',
+    name: 'Drive (chain line)',
+    group: 'bike',
+    stats: {
+      biped: [
+        {
+          label: 'Motor in biped form',
+          value:
+            'Item 2’s hub motor sits low at the back of the pelvis ' +
+            'as the winch (de-laced); in moto form its shaft carries ' +
+            'the drive pulley/sprocket. The motor never leaves the ' +
+            'pelvis.',
+          status: 'design',
+        },
+        {
+          label: 'Pulley ↔ winch-drum fitment',
+          value:
+            'SET AT BUILD — shaft-end swap or dual-fitment (needs ' +
+            'list C3).',
+          status: 'set_at_build',
+        },
+      ],
+      moto: [
+        { label: 'Chain layout', value: CHAIN_LINE.layout, status: 'design' },
+        {
+          label: 'Chain pitch class',
+          value:
+            'UNKNOWN — the class rated for a 2000W continuous / ' +
+            '3200W peak drive is chosen at the bench; no chain is on ' +
+            'hand (the SKERI is hub-drive and never had one).',
+          status: 'unknown',
+        },
+        {
+          label: 'Tooth counts / ratio',
+          value:
+            'UNKNOWN — ' +
+            CHAIN_LINE.ratioFormula,
+          status: 'unknown',
+        },
+        {
+          label: 'Center distance',
+          value:
+            'SET AT BUILD — set by the rear mount’s position behind ' +
+            'the pelvis (needs list C4).',
+          status: 'set_at_build',
+        },
+        {
+          label: 'Motor shaft end form',
+          value:
+            'UNKNOWN — diameter and end form (thread/flats/keyway) ' +
+            'unrecorded; measured off item 2 itself.',
+          status: 'unknown',
+        },
+        {
+          label: 'Chain side',
+          value: 'SET AT BUILD — nothing in the files fixes the side.',
+          status: 'set_at_build',
+        },
+        {
+          label: 'Tensioner',
+          value:
+            'SET AT BUILD — type (idler vs. spring-arm) and mounting ' +
+            'point not chosen; not on hand (needs list B4).',
+          status: 'set_at_build',
+        },
+      ],
+    },
+  },
+  {
+    id: 'steering',
+    name: 'Steering',
+    group: 'bike',
+    stats: {
+      biped: [
+        {
+          label: 'Neck pan',
+          value:
+            'The blue Huffy fork’s steerer in head-tube bearings ' +
+            '(item 86) is the pan mechanism; nod/tilt stays on the ' +
+            'tilt servo above the pivot.',
+          status: 'design',
+        },
+        {
+          label: 'Road fork at rest',
+          value:
+            'The SKERI fork stays whole; in the design it parks on ' +
+            'the front panel, clear of every mechanism (Flip’s ' +
+            'geometry direction, Dec 26, 2026).',
+          status: 'design',
+        },
+      ],
+      moto: [
+        {
+          label: 'Bars',
+          value:
+            'The arms ARE the steering — the forearms are the bars ' +
+            'the rider holds.',
+          status: 'design',
+        },
+        {
+          label: 'Alignment',
+          value:
+            'Front leg + front tire align with the arms-as-handlebar: ' +
+            'one steering line from the rider’s hands, through the ' +
+            'fork, to the front wheel (Flip, Dec 26, 2026, 12:26 PM ' +
+            'ET).',
+          status: 'design',
+        },
+        {
+          label: 'Steering travel',
+          value:
+            'UNKNOWN / SET AT BUILD — the fork must swing its full ' +
+            'travel with head, arms, and torso clear (Gate 5); the ' +
+            'travel figure exists in no file.',
+          status: 'unknown',
+        },
+        {
+          label: 'Steering lock',
+          value: 'Never locked — locking it is forbidden.',
+          status: 'design',
+        },
+      ],
+    },
+  },
+  {
+    id: 'brakes',
+    name: 'Brakes',
+    group: 'bike',
+    stats: {
+      biped: [
+        {
+          label: 'Brake set',
+          value:
+            'Register item 43 — the SKERI brake set, on hand; it ' +
+            'rides again in moto form.',
+          status: 'design',
+        },
+      ],
+      moto: [
+        {
+          label: 'Brakes',
+          value:
+            'Item 43 set, tested at the levers at Gate 9 — both ' +
+            'brakes must hold before the pillars stow.',
+          status: 'design',
+        },
+        {
+          label: 'Cutoffs',
+          value:
+            'Brake cutoffs on the intact SKERI loom cut the drive — ' +
+            'native connections, harness never cut.',
+          status: 'design',
+        },
+      ],
+    },
+  },
+  {
+    id: 'locks',
+    name: 'Locks (13 groups)',
+    group: 'bike',
+    stats: {
+      biped: [
+        {
+          label: 'Lock plan',
+          value:
+            '13 groups (L1–L13), each a pin or over-center mechanical ' +
+            'lock — a servo positions, the lock carries the load. ' +
+            'Design only: no lock has been built.',
+          status: 'design',
+        },
+        {
+          label: 'Per-arm lock arrangement (L10)',
+          value:
+            'SET AT BUILD — one lock per joint or one per arm is not ' +
+            'decided in the record.',
+          status: 'set_at_build',
+        },
+      ],
+      moto: [
+        {
+          label: 'Engagement',
+          value:
+            'All 13 groups engage across the sequence gates, in gate ' +
+            'order; road-load primaries: L1 spine, L3 hip pitch, L7 ' +
+            'fork mount, L8 rear mount, L9 seat, L13 pulley fitment.',
+          status: 'design',
+        },
+        {
+          label: 'Rear mount structure (L8)',
+          value:
+            'Swingarm presence UNVERIFIED — the teardown census lists ' +
+            'a swingarm class, but its presence waits on the teardown ' +
+            'bag counts.',
+          status: 'unknown',
+        },
+        {
+          label: 'Per-arm lock arrangement (L10)',
+          value:
+            'SET AT BUILD — one lock per joint or one per arm is not ' +
+            'decided in the record.',
+          status: 'set_at_build',
+        },
+      ],
+    },
+  },
+  {
+    id: 'street-kit',
+    name: 'Street kit',
+    group: 'bike',
+    stats: {
+      biped: [
+        {
+          label: 'Kit state',
+          value:
+            'In inventory / on the donor: mirrors (item 95), ' +
+            'blinkers (item 65), the SKERI light set, the Huffy ' +
+            'crank/pedal set (item 86).',
+          status: 'design',
+        },
+      ],
+      moto: [
+        {
+          label: 'Mirrors',
+          value:
+            'Item 95 — one pair, on the arms; the rider’s real ' +
+            'rear-view mirrors in this form.',
+          status: 'design',
+        },
+        {
+          label: 'Blinkers',
+          value:
+            'Item 65 — LED pair, 12V, ~1–3W each; Flip operates his ' +
+            'blinkers physically himself. Item 179 stays the ' +
+            'emergency cutoff — not reassigned.',
+          status: 'design',
+        },
+        {
+          label: 'SKERI lights',
+          value:
+            'The bike’s own headlight + taillight ride again. ' +
+            (taillight ? taillight.status : ''),
+          status: 'design',
+        },
+        {
+          label: 'Second pedal',
+          value:
+            'UNVERIFIED — crank, chainring, chain and at least one ' +
+            'pedal are on the item 86 frame; the second pedal is ' +
+            'confirmed at intake.',
+          status: 'unknown',
+        },
+        {
+          label: 'Vehicle classification (PA)',
+          value:
+            'NOT DETERMINED — final classification under PA rules ' +
+            'is a later check, not a conclusion of this design.',
+          status: 'unknown',
+        },
+      ],
+    },
+  },
+  {
+    id: 'load',
+    name: 'Load rule (265 lb)',
+    group: 'bike',
+    stats: {
+      biped: [
+        {
+          label: 'Frame standard',
+          value:
+            'Rex’s own structure is governed by the 250-lb frame ' +
+            'standard; register row 25 corner brackets are barred ' +
+            'from any load path.',
+          status: 'design',
+        },
+        {
+          label: 'Rex’s weight',
+          value:
+            'Computed estimate ≈' +
+            LOAD_FIGURES.rexEstimateLb.low +
+            '–' +
+            LOAD_FIGURES.rexEstimateLb.high +
+            ' lb — PENDING Flip’s ruling; the bench scale (item 50) ' +
+            'proves the real number section by section at build.',
+          status: 'set_at_build',
+        },
+      ],
+      moto: [
+        {
+          label: 'Rating',
+          value:
+            'SKERI EDB00 maximum load ' +
+            MAX_LOAD_LB +
+            ' lb (rider + cargo); the manual’s figure is 264 lb; ' +
+            'the 300 lb listing is an outlier and is not used.',
+          status: 'design',
+        },
+        {
+          label: 'Design load case',
+          value:
+            'Rider at his 145 lb top + Rex at the estimate + gear → ' +
+            'combined worst case ~' +
+            LOAD_FIGURES.combinedWorstCaseLb.low +
+            '–' +
+            LOAD_FIGURES.combinedWorstCaseLb.high +
+            ' lb, margin ~' +
+            LOAD_FIGURES.marginLb +
+            ' lb.',
+          status: 'design',
+        },
+        {
+          label: 'Check input — Rex’s weight',
+          value:
+            'The check runs on the computed estimate above, pending ' +
+            'Flip’s ruling and the bench scale — the cap itself is ' +
+            'not an estimate.',
+          status: 'set_at_build',
+        },
+      ],
+    },
+  },
+];
+
+/** Check one system in one form against the design record. */
+export function checkSystem(
+  system: SimSystem,
+  form: SimForm,
+): SimSystemCheck {
+  const stats = system.stats[form];
+  const flaggedStats = stats
+    .filter((s) => s.status !== 'design')
+    .map((s) => s.label + ' (' + s.status.replace('_', ' ') + ')');
+  return {
+    systemId: system.id,
+    systemName: system.name,
+    form,
+    verdict: flaggedStats.length === 0 ? 'pass' : 'flagged',
+    flaggedStats,
+    stats,
+  };
+}
+
+/** The full board: every system, both forms. */
+export function buildSystemsBoard(): Record<SimForm, SimSystemCheck[]> {
+  return {
+    biped: SIM_SYSTEMS.map((s) => checkSystem(s, 'biped')),
+    moto: SIM_SYSTEMS.map((s) => checkSystem(s, 'moto')),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// End-state report — where a finished simulation run lands
+// ---------------------------------------------------------------------------
+
+export interface SimulationReport {
+  label: typeof SIMULATION_LABEL;
+  disclaimer: string;
+  phase: SimPhase;
+  stepsApplied: number[];
+  locksEngaged: string[];
+  lockStatuses: Record<string, SimLockStatus>;
+  loadCheck: LoadCheckResult | null;
+  board: Record<SimForm, SimSystemCheck[]>;
+  /** Passed systems per form (verdict 'pass', against the record). */
+  passedByForm: Record<SimForm, string[]>;
+  /** Flagged systems per form, with their flagged stat labels. */
+  flaggedByForm: Record<SimForm, { system: string; flaggedStats: string[] }[]>;
+  /**
+   * The honesty anchor: after any simulation run, the REAL capability
+   * and body mode are exactly what the merged model says they are, and
+   * the real transition function still refuses the real Evolve.
+   */
+  realCapabilityAfterSim: typeof TRANSFORMATION_CAPABILITY;
+  realBodyModeAfterSim: RexBodyMode;
+  realTransitionStillRefused: boolean;
+}
+
+export function simulationReport(
+  state: EvolveSimulationState,
+): SimulationReport {
+  const board = buildSystemsBoard();
+  const summarize = (checks: SimSystemCheck[]) => ({
+    passed: checks
+      .filter((c) => c.verdict === 'pass')
+      .map((c) => c.systemName),
+    flagged: checks
+      .filter((c) => c.verdict === 'flagged')
+      .map((c) => ({ system: c.systemName, flaggedStats: c.flaggedStats })),
+  });
+  const biped = summarize(board.biped);
+  const moto = summarize(board.moto);
+  return {
+    label: SIMULATION_LABEL,
+    disclaimer: SIMULATION_DISCLAIMER,
+    phase: state.phase,
+    stepsApplied: [...state.appliedSteps],
+    locksEngaged: simLockEngagementOrder(state),
+    lockStatuses: simLockStatuses(state),
+    loadCheck: state.loadCheck,
+    board,
+    passedByForm: { biped: biped.passed, moto: moto.passed },
+    flaggedByForm: { biped: biped.flagged, moto: moto.flagged },
+    realCapabilityAfterSim: TRANSFORMATION_CAPABILITY,
+    realBodyModeAfterSim: CURRENT_BODY_MODE,
+    realTransitionStillRefused:
+      requestBodyModeTransition('biped', 'moto').refused === true,
+  };
+}
