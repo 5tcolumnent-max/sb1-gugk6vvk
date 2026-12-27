@@ -40,7 +40,10 @@ import {
   LOAD_FIGURES,
   LOCK_GROUPS,
   MAX_LOAD_LB,
+  SKERI_FAIRINGS,
+  SKERI_SEAT,
   STREET_KIT,
+  TRANSFORMATION_CLEARANCE_RULE,
   TRANSFORMATION_CAPABILITY,
   TRANSFORMATION_REFUSAL_REASON,
   TRANSFORMATION_SEQUENCE,
@@ -886,6 +889,30 @@ export const SIM_SYSTEMS: SimSystem[] = [
             'crank/pedal set (item 86).',
           status: 'design',
         },
+        {
+          label: 'SKERI seat',
+          value:
+            'Register row 44 remainder (SKERI donor), on hand — a ' +
+            'named part in BOTH forms (Flip, Dec 26, 2026): carried ' +
+            'on the unit in this form, deploying onto the ' +
+            'torso/pelvis top line at Step 8.',
+          status: 'design',
+        },
+        {
+          label: 'Seat dimensions',
+          value:
+            'UNKNOWN — no seat dimension is recorded in any file; ' +
+            'measured off the seat itself at the bench.',
+          status: 'unknown',
+        },
+        {
+          label: 'SKERI fairings',
+          value:
+            'SKERI teardown stock (Dec 25, 2026), on hand — carried ' +
+            'shell parts on the unit in this form: present, not worn ' +
+            'as bike fairings.',
+          status: 'design',
+        },
       ],
       moto: [
         {
@@ -908,6 +935,32 @@ export const SIM_SYSTEMS: SimSystem[] = [
           value:
             'The bike’s own headlight + taillight ride again. ' +
             (taillight ? taillight.status : ''),
+          status: 'design',
+        },
+        {
+          label: 'SKERI seat',
+          value:
+            'Deployed at Step 8 (lock L9) on the torso/pelvis top ' +
+            'line — Flip’s riding seat, on hand (register row 44 ' +
+            'remainder, SKERI donor). Clearance gate on its whole ' +
+            'travel path: no rubbing, no tearing, in motion or ' +
+            'seated (Flip, Dec 26, 2026).',
+          status: 'design',
+        },
+        {
+          label: 'Seat dimensions',
+          value:
+            'UNKNOWN — no seat dimension is recorded in any file; ' +
+            'measured off the seat itself at the bench.',
+          status: 'unknown',
+        },
+        {
+          label: 'SKERI fairings',
+          value:
+            'Worn on the completed moto form — the fairings go back ' +
+            'onto the unit: the dressed bike look, and body ' +
+            'protection in this form (Flip, Dec 26, 2026). SKERI ' +
+            'teardown stock, on hand.',
           status: 'design',
         },
         {
@@ -1095,6 +1148,8 @@ export interface SimVisualStep {
   step: number;
   title: string;
   gate: string;
+  /** The step's clearance check (stageTwo.ts), read back unchanged. */
+  clearance: string;
 }
 
 export interface SimVisualState {
@@ -1124,6 +1179,12 @@ export interface SimVisualState {
   chainFitted: boolean;
   /** Step 8 — seat up on the torso/pelvis top line. */
   seatUp: boolean;
+  /**
+   * The completed moto form — the SKERI fairings are worn (they go
+   * back onto the unit for Stage Two; in biped form they are carried
+   * shell parts, not worn). True only at the finished form.
+   */
+  fairingsWorn: boolean;
   /** Step 9 — drive check done; the simulated machine is rideable. */
   driveChecked: boolean;
   /** The last step applied, or null at rest. */
@@ -1160,7 +1221,12 @@ export function simResetToBeforeStep(
 function visualStep(index: number | null): SimVisualStep | null {
   if (index === null) return null;
   const step = TRANSFORMATION_SEQUENCE[index];
-  return { step: step.step, title: step.title, gate: step.gate };
+  return {
+    step: step.step,
+    title: step.title,
+    gate: step.gate,
+    clearance: step.clearance,
+  };
 }
 
 export function simVisualState(
@@ -1189,6 +1255,7 @@ export function simVisualState(
     rearMounted: applied(6),
     chainFitted: applied(7),
     seatUp: applied(8),
+    fairingsWorn: applied(9),
     driveChecked: applied(9),
     currentStep: visualStep(lastIndex),
     nextStep: visualStep(nextIndex),
@@ -1266,6 +1333,14 @@ export interface SimAnimPose {
   /** Drive checked (Step 9). */
   drive: number;
   /**
+   * SKERI fairings worn (Step 9 — the completed form). The fairings
+   * go back onto the unit for Stage Two (Flip, Dec 26, 2026): in
+   * biped form they are carried shell parts and the standing figure
+   * wears none of them; as the run completes, the finished moto form
+   * wears them — the dressed look and body protection in that form.
+   */
+  fairings: number;
+  /**
    * Pedals forward (Step 5 on): the item 86 Huffy crank set sits
    * forward of the seat, low — feet-forward pedaling (Flip's ruling,
    * Dec 26, 2026). In biped form the crank set parks with the
@@ -1309,6 +1384,7 @@ function buildAnimPose(p: (i: number) => number): SimAnimPose {
     seat: p8,
     drive: p9,
     pedals: p5,
+    fairings: p9,
   };
 }
 

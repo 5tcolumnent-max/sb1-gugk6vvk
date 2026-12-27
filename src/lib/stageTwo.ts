@@ -362,6 +362,13 @@ export interface TransformationStep {
   action: string;
   /** The hand-verification gate that must pass before the next step. */
   gate: string;
+  /**
+   * The clearance check for this step (Flip's ruling, Dec 26, 2026,
+   * ~5:12 PM ET): what must stay clear through this step's whole
+   * travel — checked in motion and at rest, forward and on the
+   * reverse run. See TRANSFORMATION_CLEARANCE_RULE below.
+   */
+  clearance: string;
   /** Lock group ids the gate verifies (empty where the gate is a check). */
   gateLockIds: string[];
 }
@@ -381,6 +388,8 @@ export const TRANSFORMATION_SEQUENCE: TransformationStep[] = [
     action:
       'Unit standing, rider off, room front and rear for the fold. Deploy the twin brace pillars.',
     gate: 'GATE 0: L12 pillar locks seated both sides; unit stable under a push test fore-aft and sideways.',
+    clearance:
+      'Pillars swing down and seat clear of the legs, the feet, and every harness run — nothing trapped under a pillar foot, no lead crossing a pillar pivot where the fold could pinch it.',
     gateLockIds: ['L12'],
   },
   {
@@ -389,6 +398,8 @@ export const TRANSFORMATION_SEQUENCE: TransformationStep[] = [
     action:
       'Fingers curl to the closed stowed grip; wrists align the hands flat; elbows fold; shoulder roll adducts; shoulder pitch brings the arms back along the torso sides.',
     gate: 'GATE 1: L10 arm locks seated both sides; closed hands confirmed clear of the (future) chain side and wheel spaces by eye.',
+    clearance:
+      'Through the whole fold travel the closing hands and folding arms stay clear of the chain side and both wheel spaces, and no finger catches a bracket edge; the arm harness runs cross the shoulder and elbow joints on their service loops, never across a lock pinch point.',
     gateLockIds: ['L10'],
   },
   {
@@ -397,6 +408,8 @@ export const TRANSFORMATION_SEQUENCE: TransformationStep[] = [
     action:
       'Neck pan to center; tilt tucks the head flat against the torso top, docked phone face protected against the torso.',
     gate: 'GATE 2: L11 head lock seated; docked phone face protected against the torso, not exposed.',
+    clearance:
+      'The head’s tuck travel clears the torso top and the seat line behind it; the docked phone and the camera domes strike nothing on the way down, and the neck wiring crosses the tuck joint on its service loop — not pinched at the fold, not stretched at the stop.',
     gateLockIds: ['L11'],
   },
   {
@@ -405,6 +418,8 @@ export const TRANSFORMATION_SEQUENCE: TransformationStep[] = [
     action:
       'Hip yaw to neutral, hip roll to set splay, hip pitch folds the thighs back along the frame sides; knees fold the shins to the peg line; ankles set flat/neutral.',
     gate: 'GATE 3: L3, L4, L5, L6 locks seated, all four leg lock groups, both sides; folded feet confirmed clear of the rear-wheel space and the chain line by eye and by hand-span.',
+    clearance:
+      'The tightest clearance in the fold (draft §1): through the whole leg travel the folding feet stay clear of the rear-wheel space and the chain line, the knees fold without a bracket edge meeting the opposite leg, and no leg harness run crosses a hip, knee, or ankle pinch point — service loops at every joint.',
     gateLockIds: ['L3', 'L4', 'L5', 'L6'],
   },
   {
@@ -413,6 +428,8 @@ export const TRANSFORMATION_SEQUENCE: TransformationStep[] = [
     action:
       'Spine pitch folds the torso forward to the horizontal top-frame position; waist yaw holds neutral throughout.',
     gate: 'GATE 4: L1 spine lock + L2 waist lock seated and pulled on — these carry the rider; the seat line is set and does not move when loaded by hand.',
+    clearance:
+      'The torso’s forward swing clears the deployed pillars, the folded legs, and the front-panel-parked road fork; nothing rides on the torso’s swing path, and the harness crossing the spine joint travels on its service loop — slack through the whole tip, never taut, never pinched at the lock.',
     gateLockIds: ['L1', 'L2'],
   },
   {
@@ -421,6 +438,8 @@ export const TRANSFORMATION_SEQUENCE: TransformationStep[] = [
     action:
       'Fork (+ front wheel) mounts at the front of the tipped torso as one whole unit (the SKERI fork stays whole — see FORK_FACTS).',
     gate: 'GATE 5: L7 fork mount lock seated; steering swings through its full travel with nothing fouling it — head, arms, torso all clear through the swing.',
+    clearance:
+      'The front end mounts and the steering swings its full travel with the tucked head, the bar-position forearms, and the torso all clear through the swing; the front leg and wheel clear the item 86 crank set, and no harness run crosses the fork mount where the lock could pinch it.',
     gateLockIds: ['L7'],
   },
   {
@@ -428,6 +447,8 @@ export const TRANSFORMATION_SEQUENCE: TransformationStep[] = [
     title: 'Mount the rear wheel',
     action: 'Rear wheel into the rear mount behind the pelvis.',
     gate: 'GATE 6: L8 rear mount lock seated; wheel spins true by hand, no rub against folded legs or structure through a full rotation.',
+    clearance:
+      'The rear wheel’s whole rotation stays clear of the folded legs and the frame structure — no rub at any point of the turn, in the mount travel or seated — and the chain-side space stays empty for the drive fitment that follows.',
     gateLockIds: ['L8'],
   },
   {
@@ -436,6 +457,8 @@ export const TRANSFORMATION_SEQUENCE: TransformationStep[] = [
     action:
       'Pulley onto the motor shaft (swap or dual-fitment per bench decision); chain on; tensioner set.',
     gate: 'GATE 7: L13 pulley fitment locked; chain line straight by eye along both runs; rear wheel turned by hand through several rotations — chain tracks, no climbing, no strike against the folded leg/ankle/hand on the chain side.',
+    clearance:
+      'The chain’s whole run — both spans, the tensioner’s travel, and several full wheel rotations — stays clear of the folded leg, ankle, and hand on the chain side, and no wire, lead, or harness run enters the chain’s space: a chafed wire on a moving chain line is a fire path, not a nuisance.',
     gateLockIds: ['L13'],
   },
   {
@@ -443,6 +466,8 @@ export const TRANSFORMATION_SEQUENCE: TransformationStep[] = [
     title: 'Seat up',
     action: 'SKERI seat onto the torso/pelvis top line.',
     gate: 'GATE 8: L9 seat lock seated; seat takes a full rider-weight press by hand without movement.',
+    clearance:
+      'Flip’s seat constraint (Dec 26, 2026): the seat’s whole travel path onto the torso/pelvis top line clears — the seat comes out and settles with no rubbing and no tearing anywhere, in motion or seated. Its rails clear the tucked head and every harness run on the top line, and nothing sits in the seat’s path that a ride could chafe through.',
     gateLockIds: ['L9'],
   },
   {
@@ -451,6 +476,8 @@ export const TRANSFORMATION_SEQUENCE: TransformationStep[] = [
     action:
       'Power state per the fingerprint gate; throttle tested with the rear wheel unloaded (unit still on its pillars/stand); brakes (register item 43) tested at the levers; emergency shutdown tested from the moto form.',
     gate: 'GATE 9: drive responds and stops; both brakes hold; the manual shutdown kills the drive from this form. Only now: pillars stow (L12 stow locks verified), and the machine is rideable.',
+    clearance:
+      'The pillars stow clear of both wheels and the chain, trapping nothing as they fold away; the brake and shutdown leads stay clear of every moving part with the drive live, and the finished form is walked once more end to end — every step’s clearance re-checked in the form he will actually ride.',
     gateLockIds: ['L12'],
   },
 ];
@@ -462,6 +489,74 @@ export const TRANSFORMATION_SEQUENCE: TransformationStep[] = [
  * file. Moon's Q1 in the reconciliation.
  */
 export const DEPLOYMENT_AGENT_STATUS = 'unknown' as const;
+
+// ---------------------------------------------------------------------------
+// Clearance — the WHOLE transformation, every step (Flip, Dec 26, 2026)
+// ---------------------------------------------------------------------------
+
+/**
+ * Flip's clearance ruling (Dec 26, 2026, ~5:12 PM ET), widening an
+ * earlier seat-only direction the same day: clearance is NOT a seat
+ * concern only. The whole transformation is checked for clearance —
+ * every moving part, at every step, in motion and at rest, forward
+ * and on the reverse run (Reset Evo reads the same checks backwards).
+ * Nothing gets stuck, nothing breaks, nothing rips, and nothing
+ * causes fire: a pinched or chafed wire is a fire path, so wiring
+ * clearance is held to the same standard as structural clearance.
+ * The per-step checks live on TRANSFORMATION_SEQUENCE (each step's
+ * `clearance`), beside its hand-verification gate; the harness side
+ * of the same rule is SKERI_HARNESS_RULES — service loops across
+ * every joint that moves during transformation, strain relief clear
+ * of the lock pinch points. No clearance figure is stated anywhere
+ * in this model: margins are SET AT BUILD, proven by hand at the
+ * bench, the same as every other fold clearance in the design.
+ */
+export const TRANSFORMATION_CLEARANCE_RULE =
+  'The whole transformation is checked for clearance — every moving ' +
+  'part at every step, and on the reverse run: nothing gets stuck, ' +
+  'breaks, rips, or causes fire. A pinched or chafed wire is a fire ' +
+  'path. Each step carries its own clearance check beside its gate; ' +
+  'harness runs cross transformation joints on service loops, with ' +
+  'strain relief clear of the lock pinch points. Clearance margins ' +
+  'are SET AT BUILD — no figure is asserted here.';
+
+// ---------------------------------------------------------------------------
+// The SKERI seat + the SKERI fairings (Flip, Dec 26, 2026, ~5:09–5:12 PM ET)
+// ---------------------------------------------------------------------------
+
+export const SKERI_SEAT = {
+  label: 'SKERI seat',
+  registerRef:
+    'Register row 44 remainder — the SKERI’s own seat, on hand from the Dec 25, 2026 teardown remainder (seat among the row 44 remainder parts).',
+  status: 'On hand.',
+  /** Present in the biped form too — a named part in BOTH forms. */
+  bipedForm:
+    'A named part in BOTH forms (Flip, Dec 26, 2026): in this form it is carried on the unit, deploying onto the torso/pelvis top line at Step 8 of the sequence.',
+  /** Flip's riding seat in the moto form. */
+  motoForm:
+    'Deployed at Step 8 (Seat up, lock L9) on the torso/pelvis top line — Flip’s riding seat: it has to give him a comfortable place to ride (Flip, Dec 26, 2026).',
+  /** No seat dimension exists in any file. Nothing is invented here. */
+  dimensions:
+    'UNKNOWN — no seat dimension (width, length, rail spacing) is recorded in any file; measured off the seat itself at the bench.',
+  clearance:
+    'The seat’s whole deployment path clears — no rubbing, no tearing, in motion or seated (Step 8’s clearance check).',
+} as const;
+
+export const SKERI_FAIRINGS = {
+  label: 'SKERI fairings',
+  registerRef:
+    'The SKERI’s own fairings — Dec 25, 2026 teardown stock, on hand.',
+  status: 'On hand.',
+  /** Carried shell parts in the biped form — present, not worn. */
+  bipedForm:
+    'Carried shell parts on the unit — present in this form, not worn as bike fairings.',
+  /**
+   * Flip's direction (Dec 26, 2026): the fairings go back onto the
+   * unit, so the Stage Two form wears them — and they protect him.
+   */
+  motoForm:
+    'Worn on the completed moto form: the fairings go back onto the unit, so Stage Two actually looks like it is wearing the bike fairings — the dressed look, and body protection in Stage Two form (Flip, Dec 26, 2026: “it will also keep it protected when it turns into stage two”).',
+} as const;
 
 // ---------------------------------------------------------------------------
 // The 265 lb load rule (design draft §4 — RESOLVED Dec 26, 2026)
@@ -720,4 +815,5 @@ export const STAGE_TWO_STANDING_NOTES: string[] = [
   'The onboard waste capability is named by capability only. Its method is never described in any project document, including this model.',
   'No speed, range, or performance figure for the moto form is stated or implied anywhere in this model — the figures do not exist in the source files.',
   'Joint-center segment lengths are SET AT BUILD; every fold clearance that depends on one is provisional until the bench fixes it (blueprint package, Dec 26, 2026).',
+  'Clearance rule (Flip, Dec 26, 2026): the whole transformation is checked for clearance at every step and on the reverse run — nothing stuck, broken, ripped, or burned; a pinched or chafed wire is a fire path. The SKERI seat is a named part in both forms, and the SKERI fairings go back onto the unit — worn on the completed moto form as the dressed look and as body protection.',
 ];

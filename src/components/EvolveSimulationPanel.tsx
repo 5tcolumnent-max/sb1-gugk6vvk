@@ -249,9 +249,32 @@ function SideFigure({
         )}
       </g>
 
-      {/* seat (Step 8) */}
+      {/* seat (Step 8) — the SKERI seat, Flip's riding seat, deployed
+          on the torso/pelvis top line; its whole travel path carries
+          the clearance gate (no rubbing, no tearing). */}
       <g style={op(pose.seat)}>
         <polygon points="116,99 168,99 171,110 120,110" fill="#334155" stroke="#e2e8f0" strokeWidth="1.5" />
+        {!mirror && (
+          <text x="142" y="93" textAnchor="middle" fontSize="8.5" fill="#94a3b8">
+            seat — SKERI
+          </text>
+        )}
+      </g>
+
+      {/* fairings — the SKERI fairings go back onto the unit for
+          Stage Two (Flip, Dec 26, 2026): the completed moto form
+          wears them — the dressed bike look, and body protection in
+          this form. In biped form they are carried shell parts and
+          the standing figure wears none of them, so they render only
+          as the run completes (pose.fairings, Step 9). */}
+      <g style={op(pose.fairings)}>
+        <polygon points="226,98 258,112 274,152 254,162 240,128 228,116" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.5" />
+        <polygon points="56,148 88,134 130,138 126,152 64,158" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.5" />
+        {!mirror && (
+          <text x="238" y="88" fontSize="8.5" fill="#94a3b8">
+            fairings — SKERI
+          </text>
+        )}
       </g>
 
       {/* tipping group — torso, head, arm; tips forward at Step 4.
@@ -371,6 +394,17 @@ function MotoFrontView({ pose }: { pose: SimAnimPose }) {
       {/* seat — from the front it peeks behind the steering head (Step 8) */}
       <g style={op(pose.seat)}>
         <rect x="144" y="48" width="52" height="6" rx="2" fill="#334155" stroke="#94a3b8" strokeWidth="1" />
+      </g>
+
+      {/* fairings — worn on the completed form (Step 9): front
+          fairing panels flanking the wheel, the dressed Stage Two
+          look from the front, and body protection in this form. */}
+      <g style={op(pose.fairings)}>
+        <polygon points="118,108 148,118 146,176 122,178" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.5" />
+        <polygon points="222,108 192,118 194,176 218,178" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.5" />
+        <text x="170" y="34" textAnchor="middle" fontSize="8.5" fill="#94a3b8">
+          fairings — SKERI
+        </text>
       </g>
 
       {/* legs — standing, then folded up (Step 3) */}
@@ -546,6 +580,17 @@ function MotoBackView({ pose }: { pose: SimAnimPose }) {
       {/* seat (Step 8) */}
       <g style={op(pose.seat)}>
         <polygon points="138,102 202,102 206,114 134,114" fill="#334155" stroke="#e2e8f0" strokeWidth="1.5" />
+      </g>
+
+      {/* fairings — worn on the completed form (Step 9): rear
+          fairing panels flanking the rear wheel, protection for the
+          unit in Stage Two form, seen from behind. */}
+      <g style={op(pose.fairings)}>
+        <polygon points="98,118 142,128 140,180 104,180" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.5" />
+        <polygon points="242,118 198,128 200,180 236,180" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.5" />
+        <text x="170" y="200" textAnchor="middle" fontSize="8.5" fill="#94a3b8">
+          fairings — SKERI
+        </text>
       </g>
 
       {/* SKERI taillight — rides again in the street kit (Step 5) */}
@@ -805,6 +850,14 @@ function EvolveVisual({
           </dd>
         </div>
         <div className="flex gap-2 flex-wrap">
+          <dt className="text-slate-500 w-24 shrink-0">Clearance</dt>
+          <dd className="text-slate-300">
+            {v.currentStep
+              ? v.currentStep.clearance
+              : 'Every step carries a clearance check — the whole transformation, not one part (Flip, Dec 26, 2026).'}
+          </dd>
+        </div>
+        <div className="flex gap-2 flex-wrap">
           <dt className="text-slate-500 w-24 shrink-0">Steering</dt>
           <dd className="text-slate-300">
             {v.frontDeployed
@@ -863,38 +916,40 @@ function EvolveVisual({
         {TRANSFORMATION_SEQUENCE.map((step) => {
           const applied = sim.appliedSteps.includes(step.step);
           return (
-            <li
-              key={step.step}
-              className="flex items-center gap-2 text-xs"
-            >
-              <span
-                className={
-                  applied
-                    ? 'text-slate-200 font-medium'
-                    : 'text-slate-500'
-                }
-              >
-                Step {step.step} — {step.title}
-              </span>
-              <span
-                className={
-                  'text-[10px] font-semibold uppercase tracking-wide ' +
-                  (applied ? 'text-emerald-300' : 'text-slate-600')
-                }
-              >
-                {applied ? 'applied' : 'not applied'}
-              </span>
-              <button
-                type="button"
-                aria-label={
-                  'Reset from step ' + step.step + ' — ' + step.title
-                }
-                onClick={() => onResetStep(step.step)}
-                disabled={!applied}
-                className="ml-auto inline-flex items-center justify-center w-6 h-6 rounded-md text-slate-300 bg-slate-700/50 hover:bg-slate-700 border border-slate-600/60 disabled:opacity-30 disabled:cursor-not-allowed"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-              </button>
+            <li key={step.step} className="text-xs">
+              <div className="flex items-center gap-2">
+                <span
+                  className={
+                    applied
+                      ? 'text-slate-200 font-medium'
+                      : 'text-slate-500'
+                  }
+                >
+                  Step {step.step} — {step.title}
+                </span>
+                <span
+                  className={
+                    'text-[10px] font-semibold uppercase tracking-wide ' +
+                    (applied ? 'text-emerald-300' : 'text-slate-600')
+                  }
+                >
+                  {applied ? 'applied' : 'not applied'}
+                </span>
+                <button
+                  type="button"
+                  aria-label={
+                    'Reset from step ' + step.step + ' — ' + step.title
+                  }
+                  onClick={() => onResetStep(step.step)}
+                  disabled={!applied}
+                  className="ml-auto inline-flex items-center justify-center w-6 h-6 rounded-md text-slate-300 bg-slate-700/50 hover:bg-slate-700 border border-slate-600/60 disabled:opacity-30 disabled:cursor-not-allowed"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-500 leading-relaxed">
+                Clearance: {step.clearance}
+              </p>
             </li>
           );
         })}
