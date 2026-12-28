@@ -827,7 +827,7 @@ export default function SovereignShell() {
               <p className="text-[8px] text-slate-500 font-mono tracking-widest">v3.0 · TACTICAL</p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap justify-end">
             <div className="flex items-center gap-1 text-[9px] font-mono text-slate-600">
               <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
               <span className="text-emerald-400">LIVE</span>
@@ -840,6 +840,7 @@ export default function SovereignShell() {
               4:11
         </button>
         <LunaHubButton onOpen={() => setLunaHubOpen(true)} />
+        <RexNotifyToggle />
           </div>
         </header>
 
@@ -888,7 +889,7 @@ export default function SovereignShell() {
         <main className={`flex-1 overflow-y-auto pb-16 md:pb-0 ${activeSection === 'dashboard' ? '' : 'p-4 md:p-6'}`}>
           {activeSection === 'dashboard' && (
             <div className="relative">
-              <div className="absolute top-4 right-4 md:right-6 z-30 flex items-center gap-2">
+              <div className="absolute top-4 right-4 md:right-6 z-[60] flex items-center gap-2">
                 <button
                   onClick={() => setEvidenceModalOpen(true)}
                   className="hidden md:flex items-center gap-2 px-4 py-2 rounded-xl bg-red-700 border border-red-600 text-white text-xs font-bold hover:bg-red-600 active:scale-95 transition-all shadow-lg shadow-red-950/50"
