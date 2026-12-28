@@ -256,7 +256,7 @@ function rexMicEnabled(): boolean {
   try { return window.localStorage.getItem('rex-mic-enabled') !== '0'; } catch { return true; }
 }
 
-export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: () => void; quickTalk?: boolean }) {
+export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }: { onClose: () => void; quickTalk?: boolean; notifyMsgId?: string }) {
   const overlayRef = useRef<HTMLDivElement>(null); const [micOn, setMicOn] = useState(true); const [expanded, setExpanded] = useState(false); const [listenOn, setListenOn] = useState(true);
   // Banner group chat: true while the voice group room (the banner view)
   // is open instead of the normal panel body.
@@ -299,6 +299,11 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
   // on. listenOnRef mirrors the toggle so the polling closure always reads
   // the current value.
   const seenIdsRef = useRef<Set<string> | null>(null);
+  // Rex notification path: when the panel was opened by a tap on a phone
+  // notification, that one message is an explicit play request — speak it
+  // once on load even if Listen is off (same intent as tap-to-speak).
+  // Handled at most once per mount; all other arrivals follow Listen.
+  const notifyHandledRef = useRef(false);
   const listenOnRef = useRef(listenOn);
   useEffect(() => { listenOnRef.current = listenOn; }, [listenOn]);
   // ── Phase 3: speech-queue unstick ────────────────────────────────────
@@ -456,6 +461,17 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
         listenOnRef.current
       ) {
         queueArrivalSpeech(detection.fresh);
+      }
+      if (notifyMsgId && !notifyHandledRef.current) {
+        const target = rows.find((r) => r.id === notifyMsgId && r.speaker !== 'Flip');
+        if (target) {
+          notifyHandledRef.current = true;
+          const alreadyQueued =
+            !detection.isBaseline &&
+            listenOnRef.current &&
+            detection.fresh.some((f) => f.id === target.id);
+          if (!alreadyQueued) queueArrivalSpeech([target]);
+        }
       }
       const pending = pendingRef.current;
       setMessages(pending.length ? [...rows, ...pending] : rows);
