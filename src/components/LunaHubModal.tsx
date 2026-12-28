@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Heart, Maximize2, Mic, Minimize2, Moon, Phone, Volume2, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import {
+  HUB_FETCH_LIMIT,
+  HUB_POLL_INTERVAL_MS,
+  detectFreshArrivals,
+} from '../lib/hubVoiceRelay';
 
 const LUNA_LANES = [
   { name: 'Flip', detail: 'Owner. Reads every lane.', initial: 'F', badge: 'bg-zinc-700 text-white border-zinc-400', icon: null, active: false },
@@ -54,14 +59,23 @@ function hubRowToMessage(row: HubRow): HubMessage {
 }
 
 async function fetchHubMessages(): Promise<HubMessage[] | null> {
+  // Phase 5 (Dec 26, 2026): fetch the NEWEST window of hub rows, not the
+  // oldest. Phases 1–4 ordered ascending with limit 100 — the oldest 100
+  // rows — so once bridge_notes passed 100 hub rows (Dec 18, 2026,
+  // 17:27 UTC) every new arrival fell outside the fetched window: it was
+  // never detected, never spoken, and the panel showed a frozen history.
+  // Descending + limit takes the newest HUB_FETCH_LIMIT rows; reversing
+  // restores the chronological order the panel has always rendered.
+  // selectHubWindow() in ../lib/hubVoiceRelay is the tested pure model
+  // of this query.
   const { data, error } = await hubDb
     .from('bridge_notes')
     .select('id, author, title, body, created_at')
     .like('note_key', 'hub:%')
-    .order('created_at', { ascending: true })
-    .limit(100);
+    .order('created_at', { ascending: false })
+    .limit(HUB_FETCH_LIMIT);
   if (error || !data) return null;
-  return (data as HubRow[]).map(hubRowToMessage);
+  return (data as HubRow[]).map(hubRowToMessage).reverse();
 }
 
 async function postHubMessage(lane: string, text: string): Promise<boolean> {
@@ -393,6 +407,15 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
   // Live conversation: load the bridge history when the panel opens and
   // keep polling while it stays open, so Luna's replies land here on their
   // own without Flip having to reopen anything.
+  // Phase 5 (Dec 26, 2026): the poll tightens to HUB_POLL_INTERVAL_MS, and
+  // the panel also reloads the moment the page becomes visible or the
+  // window regains focus. Android Chrome throttles timers in hidden
+  // pages toward one minute, which stretched the old 5-second poll
+  // whenever Flip stepped into another app mid-test — and speech cannot
+  // be heard from a hidden page anyway. The catch-up load on return
+  // detects whatever landed meanwhile and speaks it while he is looking
+  // at the app. Arrival detection itself is Phase 2's, now via
+  // detectFreshArrivals() in ../lib/hubVoiceRelay.
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
@@ -400,24 +423,31 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
       if (cancelled || !rows) return;
       // Phase 2 arrival detection (see above): baseline first, then speak
       // only what is genuinely new, and only when Listen is on.
-      if (seenIdsRef.current === null) {
-        seenIdsRef.current = new Set(
-          rows.map((m) => m.id).filter((id): id is string => !!id),
-        );
-      } else {
-        const seen = seenIdsRef.current;
-        const fresh = rows.filter(
-          (m) => m.id && !seen.has(m.id) && m.speaker !== 'Flip',
-        );
-        rows.forEach((m) => { if (m.id) seen.add(m.id); });
-        if (fresh.length && listenOnRef.current) queueArrivalSpeech(fresh);
+      const detection = detectFreshArrivals(seenIdsRef.current, rows);
+      seenIdsRef.current = detection.seenIds;
+      if (
+        !detection.isBaseline &&
+        detection.fresh.length &&
+        listenOnRef.current
+      ) {
+        queueArrivalSpeech(detection.fresh);
       }
       const pending = pendingRef.current;
       setMessages(pending.length ? [...rows, ...pending] : rows);
     };
     load();
-    const timer = window.setInterval(load, 5000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    const timer = window.setInterval(load, HUB_POLL_INTERVAL_MS);
+    const catchUp = () => {
+      if (document.visibilityState === 'visible') load();
+    };
+    document.addEventListener('visibilitychange', catchUp);
+    window.addEventListener('focus', catchUp);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', catchUp);
+      window.removeEventListener('focus', catchUp);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const quickTalkStartedRef = useRef(false);
