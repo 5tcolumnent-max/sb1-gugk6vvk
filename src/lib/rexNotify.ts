@@ -3,7 +3,7 @@
  *
  * STAGED Dec 28, 2026, in
  * `rex-app-wiring-staging/2026-12-28-rex-notification-path/` —
- * NOT MERGED, NOT DEPLOYED, NOT LIVE. Repo path at merge time (Flip's word only):
+ * NOT MERGED, NOT LIVE. Repo path at merge time (Flip's word only):
  * `src/lib/rexNotify.ts` in `5tcolumnent-max/sb1-gugk6vvk`, against
  * the app exactly as merged through PR #18
  * (main @ 28d96f1259e7404321ff759128ddc50bac45ebf4).
@@ -19,8 +19,8 @@
  *    public key is public by design; the private key never comes
  *    near the front end — it lives only in the rex-notify Edge
  *    Function's secrets.
- * 3. Route B complement: while the app is alive and the Hub panel is
- *    closed, a throttled watcher notices fresh Rex/Luna bridge
+ * 3. Route B complement: while the app is alive and the Hub panel
+ *    is closed, a throttled watcher notices fresh Rex/Luna bridge
  *    rows and raises an in-page Notification. This reaches Flip
  *    only while the Rex tab survives in Chrome (see README §2) —
  *    the service-worker push path above is the real phone path.
