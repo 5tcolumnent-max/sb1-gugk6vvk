@@ -260,6 +260,27 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
   const [messages, setMessages] = useState<HubMessage[]>([]);
   const [listening, setListening] = useState(false);
   const recognitionRef = useRef<any>(null);
+  // ── Open mic (Phase 5 — STAGED Dec 28, 2026, not yet live) ───────────
+  // Flip's ask: talk to Rex without hitting the Talk button, with the
+  // button staying optional. openMic starts OFF every time the panel
+  // opens — it is never persisted, so a live mic is never a surprise
+  // left over from last time. While openMic is on, recognition runs in
+  // continuous mode and restarts itself after every end/error that is
+  // not a deliberate stop (see scheduleOpenMicRestart). Turning it off
+  // returns the panel to exactly the push-to-talk behavior above.
+  // Rex's master microphone switch (rexMicEnabled) still rules: if it
+  // is Off, open mic cannot start. Addressing is unchanged — a spoken
+  // line goes to whoever is `selected`, exactly like the Talk button;
+  // Flip names who he is talking to first, and that rule is the guard
+  // against ambient talk becoming commands.
+  const [openMic, setOpenMic] = useState(false);
+  const openMicRef = useRef(false);
+  const openMicStopRef = useRef(false);
+  const openMicRestartRef = useRef<number | null>(null);
+  // startListening is re-created every render (it closes over the
+  // current `selected` lane); the restart timer reaches the freshest
+  // copy through this ref, mirrored the same way listenOnRef is.
+  const startListeningRef = useRef<((continuous?: boolean) => void) | null>(null);
   // Flip's just-spoken lines that have not landed in the bridge yet. They
   // render instantly from local state; the poll below keeps them visible
   // until the bridge copy shows up, so his words never vanish on a hiccup.
@@ -484,7 +505,81 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
     });
   };
 
-  const startListening = () => {
+  // One road for every spoken line, Talk button or open mic: render
+  // Flip's line now as pending, post it to the bridge for the selected
+  // lane, then pull the bridge copy back so the panel and the table
+  // agree on what was said. (Extracted unchanged from the Talk button's
+  // onresult in Phase 5 so both input modes send identically.)
+  const deliverSpokenLine = (transcript: string) => {
+    const text = transcript.trim();
+    if (!text) return;
+    const msg: HubMessage = { speaker: 'Flip', text, to: selected };
+    pendingRef.current = [...pendingRef.current, msg];
+    setMessages((prev) => [...prev, msg]);
+    void postHubMessage(selected, text).then(async (ok) => {
+      if (!ok) return;
+      pendingRef.current = pendingRef.current.filter((m) => m !== msg);
+      const rows = await fetchHubMessages();
+      if (rows) setMessages(rows);
+    });
+  };
+
+  // ── Open mic engine (Phase 5) ────────────────────────────────────────
+  // Continuous recognition on Android Chrome ends itself constantly —
+  // on silence, on a network hiccup, on a server-side timeout. That is
+  // normal weather, not failure: while openMic is on, every end/error
+  // that is not a deliberate stop schedules a restart ~350 ms later.
+  // Three errors ARE a real stop — 'not-allowed' / 'service-not-
+  // allowed' (mic permission denied or revoked) and 'audio-capture'
+  // (no working microphone): open mic turns itself off rather than
+  // looping against a wall, and the toggle visibly goes off so Flip
+  // can see it stopped.
+  // Echo guard: while the panel itself is speaking (speakActiveRef —
+  // the arrival queue is mid-line), the restart waits and re-checks,
+  // so the recognizer does not transcribe the crew's own voices into
+  // fake lines from Flip. Results that still land mid-speech are
+  // dropped for the same reason.
+  const stopOpenMic = () => {
+    openMicStopRef.current = true;
+    openMicRef.current = false;
+    if (openMicRestartRef.current !== null) {
+      window.clearTimeout(openMicRestartRef.current);
+      openMicRestartRef.current = null;
+    }
+    try { recognitionRef.current?.stop(); } catch { /* already stopped */ }
+    setOpenMic(false);
+    setListening(false);
+    setMicOn(false);
+  };
+
+  const scheduleOpenMicRestart = () => {
+    if (!openMicRef.current || openMicStopRef.current) return;
+    if (openMicRestartRef.current !== null) return;
+    openMicRestartRef.current = window.setTimeout(() => {
+      openMicRestartRef.current = null;
+      if (!openMicRef.current || openMicStopRef.current) return;
+      if (speakActiveRef.current) { scheduleOpenMicRestart(); return; }
+      startListeningRef.current?.(true);
+    }, 350);
+  };
+
+  const toggleOpenMic = () => {
+    if (openMicRef.current) { stopOpenMic(); return; }
+    // Rex's own microphone switch is Off — Rex does not listen, in any
+    // mode. The toggle simply does not take.
+    if (!rexMicEnabled()) return;
+    const SpeechRecognitionCtor =
+      typeof window !== 'undefined'
+        ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+        : null;
+    if (!SpeechRecognitionCtor) return; // no recognition in this browser
+    openMicStopRef.current = false;
+    openMicRef.current = true;
+    setOpenMic(true);
+    startListening(true);
+  };
+
+  const startListening = (continuous = false) => {
     const SpeechRecognitionCtor =
       typeof window !== 'undefined'
         ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
@@ -498,24 +593,40 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
     recognition.lang = 'en-US';
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
+    if (continuous) recognition.continuous = true;
     recognition.onresult = (event: any) => {
-      const transcript = event?.results?.[0]?.[0]?.transcript;
-      if (transcript) {
-        const msg: HubMessage = { speaker: 'Flip', text: transcript, to: selected };
-        pendingRef.current = [...pendingRef.current, msg];
-        setMessages((prev) => [...prev, msg]);
-        // Send the line through the bridge to Luna, then pull the bridge
-        // copy back so the panel and the table agree on what was said.
-        void postHubMessage(selected, transcript).then(async (ok) => {
-          if (!ok) return;
-          pendingRef.current = pendingRef.current.filter((m) => m !== msg);
-          const rows = await fetchHubMessages();
-          if (rows) setMessages(rows);
-        });
+      // Push-to-talk delivers exactly one result. Continuous mode
+      // delivers cumulative results across the session: walk only the
+      // new ones from resultIndex, and send each FINAL result as its
+      // own line through the same road the Talk button takes.
+      if (!event?.results) return;
+      for (let i = event.resultIndex || 0; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        if (continuous && !result?.isFinal) continue;
+        // Echo guard: never transcribe the panel's own spoken replies.
+        if (continuous && speakActiveRef.current) continue;
+        const transcript = result?.[0]?.transcript;
+        if (transcript) deliverSpokenLine(transcript);
       }
     };
-    recognition.onerror = () => { setListening(false); setMicOn(false); };
-    recognition.onend = () => { setListening(false); setMicOn(false); };
+    recognition.onerror = (event: any) => {
+      setListening(false);
+      if (!continuous) { setMicOn(false); return; }
+      const err = event?.error;
+      if (err === 'not-allowed' || err === 'service-not-allowed' || err === 'audio-capture') {
+        stopOpenMic();
+        return;
+      }
+      // 'no-speech', 'network', 'aborted' and friends: normal weather
+      // for continuous listening — restart while open mic is on.
+      // micOn stays true across the gap; open mic is still the mode.
+      scheduleOpenMicRestart();
+    };
+    recognition.onend = () => {
+      setListening(false);
+      if (!continuous) { setMicOn(false); return; }
+      scheduleOpenMicRestart();
+    };
     recognitionRef.current = recognition;
     setListening(true);
     setMicOn(true);
@@ -523,11 +634,16 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
       recognition.start();
     } catch {
       setListening(false);
-      setMicOn(false);
+      if (!continuous) setMicOn(false);
+      else scheduleOpenMicRestart();
     }
   };
+  startListeningRef.current = startListening;
 
   const handleTalk = () => {
+    // While open mic is on, the Talk button is its off switch — one
+    // obvious way back to button-only, from either Talk control.
+    if (openMicRef.current) { stopOpenMic(); return; }
     const SpeechRecognitionCtor =
       typeof window !== 'undefined'
         ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
@@ -543,6 +659,19 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
     }
     startListening();
   };
+
+  // Open mic never outlives the panel: closing the Hub stops the
+  // recognizer and clears any pending restart.
+  useEffect(() => () => {
+    openMicStopRef.current = true;
+    openMicRef.current = false;
+    if (openMicRestartRef.current !== null) {
+      window.clearTimeout(openMicRestartRef.current);
+      openMicRestartRef.current = null;
+    }
+    try { recognitionRef.current?.abort(); } catch { /* already gone */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Quick-talk mode (the "Talk to Luna" button): one tap straight in,
   // skipping the menu. Luna introduces herself out loud once and the mic
@@ -645,7 +774,7 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
         </div>
         <div className="flex items-center gap-2 rounded-xl bg-slate-800/70 border border-slate-700/60 px-3.5 py-2.5">
           <Volume2 className={`h-5 w-5 ${listenOn ? 'text-green-400' : 'text-red-400'}`} />
-          <span className="text-sm font-bold text-white">{activeSpeaker ? `${activeSpeaker} is speaking…` : flipLit ? 'You are speaking…' : 'The room is quiet'}</span>
+          <span className="text-sm font-bold text-white">{activeSpeaker ? `${activeSpeaker} is speaking…` : flipLit ? 'You are speaking…' : openMic ? 'Open mic is on — just talk' : 'The room is quiet'}</span>
           <span className="ml-auto flex items-center gap-1.5 text-xs text-slate-300">
             <Mic className={`h-4 w-4 ${micOn ? 'text-green-400' : 'text-red-400'}`} />
             {micOn ? 'Mic on' : 'Mic off'}
@@ -654,6 +783,7 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
         <div className="flex items-center gap-2">
           <button onClick={handleTalk} aria-label={micOn ? 'Mute microphone' : 'Talk'} title="Talk" className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-sm font-bold transition-colors ${micOn ? 'text-green-300 bg-green-500/15 border-green-500/40' : 'text-red-300 bg-red-500/10 border-red-500/40'}`}><Mic className="w-4 h-4" />Talk</button>
           <button onClick={() => setListenOn(!listenOn)} aria-label={listenOn ? 'Stop listening' : 'Listen'} title="Listen" className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-sm font-bold transition-colors ${listenOn ? 'text-green-300 bg-green-500/15 border-green-500/40' : 'text-red-300 bg-red-500/10 border-red-500/40'}`}><Volume2 className="w-4 h-4" />Listen</button>
+          <button onClick={toggleOpenMic} aria-label={openMic ? 'Turn open mic off' : 'Turn open mic on'} title="Open mic" className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-sm font-bold transition-colors ${openMic ? 'text-red-300 bg-red-500/15 border-red-500/40' : 'text-slate-300 bg-slate-800 border-slate-700/60 hover:text-white'}`}><span className={`h-2 w-2 rounded-full ${openMic ? 'bg-red-500 animate-pulse' : 'bg-slate-500'}`} />{openMic ? 'Open mic ON' : 'Open mic'}</button>
           <button onClick={() => setGroupOpen(false)} className="ml-auto px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700/60 text-sm text-slate-300 hover:text-white hover:bg-slate-700/50 transition-colors">Back to hub</button>
         </div>
         <p className="text-xs text-slate-500">Voice only in here — like a conference call with the whole crew. Whoever is speaking, their emblem lights up. Texting stays on the hub page, same as always.</p>
@@ -677,6 +807,7 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
           </div>
           <div className="flex items-center gap-1.5">
           <button onClick={handleTalk} aria-label={micOn ? 'Mute microphone' : 'Talk'} title="Talk" className={`p-1.5 rounded-lg transition-colors ${micOn ? 'text-green-400 bg-green-500/20' : 'text-red-400 bg-red-500/10'}`}><Mic className="w-4 h-4" /></button>
+          <button onClick={toggleOpenMic} aria-label={openMic ? 'Turn open mic off' : 'Turn open mic on'} title={openMic ? 'Open mic is ON — tap to turn off' : 'Open mic — talk without the button'} className={`relative p-1.5 rounded-lg transition-colors ${openMic ? 'text-red-300 bg-red-500/20' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}><Mic className="w-4 h-4" />{openMic && <span className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full bg-red-500 animate-pulse" />}</button>
           <button onClick={() => setListenOn(!listenOn)} aria-label={listenOn ? 'Stop listening' : 'Listen'} title="Listen" className={`p-1.5 rounded-lg transition-colors ${listenOn ? 'text-green-400 bg-green-500/20' : 'text-red-400 bg-red-500/10'}`}><Volume2 className="w-4 h-4" /></button>
           <button onClick={() => setExpanded(!expanded)} aria-label={expanded ? 'Exit fullscreen' : 'Expand'} title="Expand" className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">{expanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}</button>
           <button onClick={onClose} aria-label="Close Luna Hub" title="Close" className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">
@@ -684,6 +815,16 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
           </button>
         </div>
         </div>
+        {openMic && (
+          <div className="flex flex-none items-center gap-2 px-6 py-2 bg-red-950/60 border-b border-red-500/40" role="status" aria-live="polite">
+            <span className="relative flex h-2.5 w-2.5">
+              <span className="absolute inline-flex h-full w-full rounded-full bg-red-500 opacity-75 animate-ping" />
+              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-red-500" />
+            </span>
+            <span className="text-xs font-bold tracking-wide text-red-200">OPEN MIC LIVE — Rex is listening. Everything you say goes to {selected}.</span>
+            <button onClick={stopOpenMic} className="ml-auto px-2.5 py-1 rounded-lg bg-red-500/20 border border-red-400/50 text-xs font-bold text-red-100">Turn off</button>
+          </div>
+        )}
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-6 py-5">
           {groupOpen ? renderGroupView() : (<>
           {quickTalk && (
