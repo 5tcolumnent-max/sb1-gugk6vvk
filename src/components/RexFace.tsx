@@ -1,3 +1,4 @@
+import { Mic, MicOff } from 'lucide-react';
 import { REX_FACE_COLORS, REX_FACE_LABELS, type RexFaceState } from '../lib/rexFace';
 
 // ── Rex's face (Dec 28, 2026) ──────────────────────────────────────────
@@ -14,6 +15,19 @@ import { REX_FACE_COLORS, REX_FACE_LABELS, type RexFaceState } from '../lib/rexF
 // Animations are SMIL inside the SVG so the component needs no timers
 // or effects: a slow blink at rest, a talking mouth while speaking,
 // three rising dots while thinking, a soft pulse ring while listening.
+//
+// Full-screen mode (Flip's Hub order, Dec 28, 2026, 2:29–2:30 PM ET:
+// "expand to full screen on my device" / "Rex would you expand to a
+// full screen on my device for your face expressions"): with `large`,
+// the same face renders big and centered, driven by the same state,
+// and — when the Hub passes its real open-mic state and toggle — an
+// open-mic emblem sits at the bottom of the expanded view. The emblem
+// is bound to the Hub's own openMic state and toggleOpenMic handler
+// (the exact state the header and group-view toggles use), so what it
+// shows IS the mic's state and tapping it changes the real mic — it is
+// never a copy that could drift. It is in addition to the Hub's
+// existing live indicators (header dot, OPEN MIC LIVE strip), which
+// stay exactly as they were.
 
 const { background, stroke, soft } = REX_FACE_COLORS;
 
@@ -74,41 +88,126 @@ function ThinkingDots() {
   );
 }
 
-export default function RexFace({ state, size = 76 }: { state: RexFaceState; size?: number }) {
+function FaceSvg({ state, size, fluid = false }: { state: RexFaceState; size?: number; fluid?: boolean }) {
   const label = REX_FACE_LABELS[state];
   return (
-    <div className="flex items-center gap-3" title={label}>
-      <svg
-        width={size}
-        height={size}
-        viewBox="0 0 120 120"
-        role="img"
-        aria-label={label}
-        className="shrink-0"
+    <svg
+      {...(fluid
+        ? { style: { width: 'min(76vw, 54dvh)', height: 'auto' } }
+        : { width: size, height: size })}
+      viewBox="0 0 120 120"
+      role="img"
+      aria-label={label}
+      className="shrink-0"
+    >
+      <rect x="3" y="3" width="114" height="114" rx="26" fill={background} stroke={stroke} strokeWidth="2.5" strokeOpacity="0.55" />
+      {state === 'listening' && (
+        <circle cx="60" cy="60" r="52" fill="none" stroke={soft} strokeWidth="2" opacity="0">
+          <animate attributeName="opacity" values="0;0.7;0" dur="1.8s" repeatCount="indefinite" />
+          <animate attributeName="r" values="46;54;46" dur="1.8s" repeatCount="indefinite" />
+        </circle>
+      )}
+      {state === 'listening' && (
+        <g stroke={soft} strokeWidth="3.5" strokeLinecap="round" fill="none">
+          <path d="M 30 38 Q 36 30 44 29" />
+          <path d="M 90 38 Q 84 30 76 29" />
+        </g>
+      )}
+      <Eyes state={state} />
+      <Mouth state={state} />
+      {state === 'thinking' && <ThinkingDots />}
+      {state === 'speaking' && (
+        <g stroke={soft} strokeWidth="3" strokeLinecap="round" fill="none" opacity="0.85">
+          <path d="M 95 66 Q 100 76 95 86" />
+          <path d="M 25 66 Q 20 76 25 86" />
+        </g>
+      )}
+    </svg>
+  );
+}
+
+// ── Open-mic emblem (expanded view only) ─────────────────────────────
+// Reads at a glance: MIC OPEN with a live pulsing dot while the mic is
+// open, MIC CLOSED while it is not — words, not a subtle tint. Tapping
+// it calls the Hub's own toggleOpenMic (passed in as onToggle), so the
+// mic Flip changes here is the same mic the Hub header controls. The
+// click is stopped from bubbling so toggling the mic never also closes
+// the expanded face.
+function MicEmblem({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => { e.stopPropagation(); onToggle(); }}
+      aria-pressed={open}
+      aria-label={open ? 'Open mic is on — tap to turn it off' : 'Open mic is off — tap to turn it on'}
+      title={open ? 'Open mic is ON — tap to turn off' : 'Open mic is OFF — tap to turn on'}
+      className={`flex items-center gap-3 rounded-full border-2 px-6 py-3.5 text-base font-bold transition-colors ${open ? 'border-red-400/70 bg-red-500/20 text-red-100' : 'border-orange-500/50 bg-slate-800/80 text-slate-200'}`}
+    >
+      {open ? (
+        <>
+          <span className="relative flex h-3 w-3">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500 opacity-75" />
+            <span className="relative inline-flex h-3 w-3 rounded-full bg-red-500" />
+          </span>
+          <Mic className="h-6 w-6 text-red-300" />
+          MIC OPEN — tap to close
+        </>
+      ) : (
+        <>
+          <MicOff className="h-6 w-6 text-orange-300" />
+          MIC CLOSED — tap to open
+        </>
+      )}
+    </button>
+  );
+}
+
+export default function RexFace({
+  state,
+  size = 76,
+  large = false,
+  micOpen,
+  onToggleMic,
+  onPress,
+}: {
+  state: RexFaceState;
+  size?: number;
+  /** Full-screen expanded rendering: big centered face, scaled label,
+   *  and the open-mic emblem at the bottom when onToggleMic is given. */
+  large?: boolean;
+  /** The Hub's real open-mic state — display value for the emblem. */
+  micOpen?: boolean;
+  /** The Hub's real open-mic toggle — the emblem calls exactly this. */
+  onToggleMic?: () => void;
+  /** Tap on the face itself (the Hub closes the expanded view). */
+  onPress?: () => void;
+}) {
+  const label = REX_FACE_LABELS[state];
+  if (large) {
+    return (
+      <div
+        className={`flex h-full w-full flex-col items-center px-6 py-6 ${onPress ? 'cursor-pointer' : ''}`}
+        onClick={onPress}
       >
-        <rect x="3" y="3" width="114" height="114" rx="26" fill={background} stroke={stroke} strokeWidth="2.5" strokeOpacity="0.55" />
-        {state === 'listening' && (
-          <circle cx="60" cy="60" r="52" fill="none" stroke={soft} strokeWidth="2" opacity="0">
-            <animate attributeName="opacity" values="0;0.7;0" dur="1.8s" repeatCount="indefinite" />
-            <animate attributeName="r" values="46;54;46" dur="1.8s" repeatCount="indefinite" />
-          </circle>
+        <div className="flex flex-1 flex-col items-center justify-center gap-5">
+          <FaceSvg state={state} fluid />
+          <div className="text-center">
+            <p className="text-2xl font-bold" style={{ color: soft }}>Rex</p>
+            <p className="mt-1 text-lg text-slate-400" aria-live="polite">{label}</p>
+          </div>
+        </div>
+        {onToggleMic && (
+          <div className="flex flex-none flex-col items-center gap-2 pb-2 pt-4">
+            <MicEmblem open={!!micOpen} onToggle={onToggleMic} />
+            <p className="text-xs text-slate-500">Tap Rex&apos;s face to go back</p>
+          </div>
         )}
-        {state === 'listening' && (
-          <g stroke={soft} strokeWidth="3.5" strokeLinecap="round" fill="none">
-            <path d="M 30 38 Q 36 30 44 29" />
-            <path d="M 90 38 Q 84 30 76 29" />
-          </g>
-        )}
-        <Eyes state={state} />
-        <Mouth state={state} />
-        {state === 'thinking' && <ThinkingDots />}
-        {state === 'speaking' && (
-          <g stroke={soft} strokeWidth="3" strokeLinecap="round" fill="none" opacity="0.85">
-            <path d="M 95 66 Q 100 76 95 86" />
-            <path d="M 25 66 Q 20 76 25 86" />
-          </g>
-        )}
-      </svg>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center gap-3" title={label}>
+      <FaceSvg state={state} size={size} />
       <div className="min-w-0">
         <p className="text-sm font-bold" style={{ color: soft }}>Rex</p>
         <p className="text-xs text-slate-400" aria-live="polite">{label}</p>
