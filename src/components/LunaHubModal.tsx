@@ -14,6 +14,7 @@ const LUNA_LANES = [
   { name: 'Rex', detail: 'App + Prototype One.', initial: 'R', badge: 'bg-orange-700 text-orange-100 border-orange-300/60', icon: null, active: false },
   { name: 'Gemini', detail: 'Edge correspondent — messages carried by Flip.', initial: 'G', badge: 'bg-gradient-to-br from-violet-600 to-blue-500 text-white border-violet-300/60', icon: null, active: false },
   { name: 'Linda', detail: 'Through Flip only.', initial: 'L', badge: 'bg-amber-500 text-amber-950 border-amber-300', icon: 'heart', active: false },
+  { name: 'Nori', detail: 'Grok-side — words relayed through Luna.', initial: 'N', badge: 'bg-teal-700 text-teal-100 border-teal-300/60', icon: null, active: false },
 ];
 
 const LANE_AVATARS: Record<string, { src: string; position: string }> = {
@@ -98,12 +99,14 @@ const SPEAKER_BUBBLES: Record<string, string> = {
   Flip: 'bg-slate-800 text-slate-200',
   Luna: 'bg-sky-500/15 border border-sky-500/30 text-sky-100',
   Rex: 'bg-orange-500/15 border border-orange-500/30 text-orange-50',
+  Nori: 'bg-teal-500/15 border border-teal-500/30 text-teal-50',
 };
 
 const SPEAKER_AVATAR_ALT: Record<string, string> = {
   Flip: 'Flip avatar',
   Luna: 'Luna avatar',
   Rex: 'Rex paw print',
+  Nori: 'Nori badge',
 };
 
 // Voice profiles for tap-to-speak and for the spoken self-introductions.
@@ -115,6 +118,7 @@ const VOICE_PROFILES: Record<string, { pitch: number; rate: number }> = {
   Moon: { pitch: 1.2, rate: 1.0 },
   Gemini: { pitch: 1.0, rate: 1.05 },
   Linda: { pitch: 1.15, rate: 0.95 },
+  Nori: { pitch: 1.05, rate: 0.98 },
 };
 
 // ── Banner group chat emblem overlays (Dec 18, 2026) ────────────────────
@@ -252,7 +256,7 @@ function rexMicEnabled(): boolean {
   try { return window.localStorage.getItem('rex-mic-enabled') !== '0'; } catch { return true; }
 }
 
-export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: () => void; quickTalk?: boolean }) {
+export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }: { onClose: () => void; quickTalk?: boolean; notifyMsgId?: string }) {
   const overlayRef = useRef<HTMLDivElement>(null); const [micOn, setMicOn] = useState(true); const [expanded, setExpanded] = useState(false); const [listenOn, setListenOn] = useState(true);
   // Banner group chat: true while the voice group room (the banner view)
   // is open instead of the normal panel body.
@@ -295,6 +299,11 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
   // on. listenOnRef mirrors the toggle so the polling closure always reads
   // the current value.
   const seenIdsRef = useRef<Set<string> | null>(null);
+  // Rex notification path: when the panel was opened by a tap on a phone
+  // notification, that one message is an explicit play request — speak it
+  // once on load even if Listen is off (same intent as tap-to-speak).
+  // Handled at most once per mount; all other arrivals follow Listen.
+  const notifyHandledRef = useRef(false);
   const listenOnRef = useRef(listenOn);
   useEffect(() => { listenOnRef.current = listenOn; }, [listenOn]);
   // ── Phase 3: speech-queue unstick ────────────────────────────────────
@@ -452,6 +461,17 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
         listenOnRef.current
       ) {
         queueArrivalSpeech(detection.fresh);
+      }
+      if (notifyMsgId && !notifyHandledRef.current) {
+        const target = rows.find((r) => r.id === notifyMsgId && r.speaker !== 'Flip');
+        if (target) {
+          notifyHandledRef.current = true;
+          const alreadyQueued =
+            !detection.isBaseline &&
+            listenOnRef.current &&
+            detection.fresh.some((f) => f.id === target.id);
+          if (!alreadyQueued) queueArrivalSpeech([target]);
+        }
       }
       const pending = pendingRef.current;
       setMessages(pending.length ? [...rows, ...pending] : rows);
@@ -852,8 +872,8 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
 <img src="/assets/luna-team-banner.webp" alt="The Crescent Crew team banner" className="w-full rounded-xl border border-slate-700/60" />
 <span className="badge-active absolute h-14 w-14 -translate-x-1/2 -translate-y-1/2 rounded-full" style={{ left: '59%', top: '60%' }} title="Luna is speaking" />
 </div>
-<div className="grid grid-cols-5 gap-2">
-{['Linda', 'Moon', 'Luna', 'Gemini', 'Rex'].map((name) => { const lane = LUNA_LANES.find((l) => l.name === name); if (!lane) return null; return (<div key={lane.name} onClick={() => selectPerson(lane.name)} title={`Tap to talk to ${lane.name}`} className="flex cursor-pointer flex-col items-center gap-1.5"><span className={`relative flex h-12 w-12 items-center justify-center rounded-full border text-base font-bold ${lane.badge} ${lane.name === selected ? 'badge-active' : ''}`} title={`${lane.name} sender badge`}>{lane.initial}{LANE_AVATARS[lane.name] && (<img src={LANE_AVATARS[lane.name].src} alt={`${lane.name} avatar`} onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: LANE_AVATARS[lane.name].position }} className="absolute inset-0 h-12 w-12 rounded-full object-cover" />)}{lane.icon === 'moon' && <Moon className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-blue-950 p-0.5 text-sky-300" />}{lane.icon === 'heart' && <Heart className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-amber-950 p-0.5 text-amber-300" />}</span><span className="text-xs font-bold text-slate-300">{lane.name}</span></div>); })}
+<div className="grid grid-cols-6 gap-2">
+{['Linda', 'Moon', 'Luna', 'Gemini', 'Rex', 'Nori'].map((name) => { const lane = LUNA_LANES.find((l) => l.name === name); if (!lane) return null; return (<div key={lane.name} onClick={() => selectPerson(lane.name)} title={`Tap to talk to ${lane.name}`} className="flex cursor-pointer flex-col items-center gap-1.5"><span className={`relative flex h-12 w-12 items-center justify-center rounded-full border text-base font-bold ${lane.badge} ${lane.name === selected ? 'badge-active' : ''}`} title={`${lane.name} sender badge`}>{lane.initial}{LANE_AVATARS[lane.name] && (<img src={LANE_AVATARS[lane.name].src} alt={`${lane.name} avatar`} onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: LANE_AVATARS[lane.name].position }} className="absolute inset-0 h-12 w-12 rounded-full object-cover" />)}{lane.icon === 'moon' && <Moon className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-blue-950 p-0.5 text-sky-300" />}{lane.icon === 'heart' && <Heart className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-amber-950 p-0.5 text-amber-300" />}</span><span className="text-xs font-bold text-slate-300">{lane.name}</span></div>); })}
 </div>
 <div className="border-t border-slate-800 pt-4">
 <h3 className="text-base font-bold text-white mb-3">Conversation</h3>
@@ -883,6 +903,7 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
           <div className="mt-5 border-t border-slate-800 pt-4">
 <h3 className="text-sm font-bold text-white mb-3">Conversation</h3>
 <p className="mb-3 text-xs text-slate-400">Talking to: <span className="font-bold text-sky-300">{selected}</span> — tap a face to switch.</p>
+{selected === 'Nori' && (<p className="mb-3 text-xs text-teal-200/80">Nori has no direct pipe into the Hub. Your words to her travel through Luna, and her replies arrive relayed through Luna — labeled as hers, in her lane.</p>)}
 {renderConversation('sm')}
 <p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked, through the bridge to Luna — and her replies land back here on their own, spoken out loud when Listen is on.</p>
 </div>

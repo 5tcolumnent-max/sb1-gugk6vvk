@@ -34,6 +34,8 @@ import RegistryPanel from './RegistryPanel';
 import SafetyScanner from './SafetyScanner';
 import AuditLog from './AuditLog';
 import ThreatAlertBanner from './ThreatAlertBanner';import LunaHubModal from './LunaHubModal';
+import RexNotifyToggle from './RexNotifyToggle';
+import { startRexNotifyWatcher } from '../lib/rexNotify';
 
 type SectionId = 'dashboard' | 'forensic_ai' | 'robotics' | 'human_resources' | 'safety_scanner' | 'audit_log';
 
@@ -669,6 +671,39 @@ export default function SovereignShell() {
   const { session, signOut } = useAuth();
   const [activeSection, setActiveSection] = useState<SectionId>('dashboard');
   const [collapsed, setCollapsed] = useState(false); const [lunaHubOpen, setLunaHubOpen] = useState(false); const [lunaHubQuickTalk, setLunaHubQuickTalk] = useState(false);
+  // Rex notification path: a tap on a phone notification lands on
+  // /?action=open-hub&hubmsg=<bridge row id>. Open the Hub on load and
+  // remember which message paged him, so the Hub can speak that one on
+  // arrival. The sessionStorage fallback covers the sign-in screen
+  // dropping the query string (see main.tsx).
+  const [hubNotifyMsgId] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('action') === 'open-hub') return params.get('hubmsg');
+    try { return window.sessionStorage.getItem('rex-open-hub-msg'); } catch { return null; }
+  });
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    let stashed: string | null = null;
+    try { stashed = window.sessionStorage.getItem('rex-open-hub-msg'); } catch { /* ignore */ }
+    if (params.get('action') === 'open-hub' || stashed !== null) {
+      setLunaHubOpen(true);
+      try { window.sessionStorage.removeItem('rex-open-hub-msg'); } catch { /* ignore */ }
+      if (params.get('action') === 'open-hub') {
+        params.delete('action'); params.delete('hubmsg');
+        const newUrl = [window.location.pathname, params.toString()].filter(Boolean).join('?');
+        window.history.replaceState({}, '', newUrl);
+      }
+    }
+  }, []);
+  // Notification path, in-app half: while the Hub panel is closed, watch
+  // the bridge slowly and raise a browser Notification for fresh
+  // arrivals. Stands down the moment the Hub opens — the Hub's own
+  // arrival machinery owns the conversation then.
+  useEffect(() => {
+    if (lunaHubOpen) return;
+    const watcher = startRexNotifyWatcher({});
+    return () => watcher.stop();
+  }, [lunaHubOpen]);
   const [evidenceModalOpen, setEvidenceModalOpen] = useState(() => {
     return new URLSearchParams(window.location.search).get('action') === 'open-411';
   });
@@ -831,6 +866,7 @@ export default function SovereignShell() {
                   4:11 Input
             </button>
             <LunaHubButton onOpen={() => setLunaHubOpen(true)} />
+            <RexNotifyToggle />
               </div>
             </div>
           </header>
@@ -863,6 +899,7 @@ export default function SovereignShell() {
           <MicPermissionButton />
           <TalkToLunaButton onOpen={() => { setLunaHubQuickTalk(true); setLunaHubOpen(true); }} />
           <LunaHubButton onOpen={() => setLunaHubOpen(true)} />
+          <RexNotifyToggle />
               </div>
               <Dashboard onOpenLunaHub={() => setLunaHubOpen(true)} />
             </div>
@@ -915,7 +952,7 @@ export default function SovereignShell() {
           onClose={handleCloseModal}
         />
       )}
-      {lunaHubOpen && <LunaHubModal quickTalk={lunaHubQuickTalk} onClose={() => { setLunaHubOpen(false); setLunaHubQuickTalk(false); }} />}
+      {lunaHubOpen && <LunaHubModal quickTalk={lunaHubQuickTalk} notifyMsgId={hubNotifyMsgId ?? undefined} onClose={() => { setLunaHubOpen(false); setLunaHubQuickTalk(false); }} />}
     </div>
   );
 }
