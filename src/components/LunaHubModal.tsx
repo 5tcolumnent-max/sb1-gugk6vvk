@@ -8,6 +8,7 @@ import {
 } from '../lib/hubVoiceRelay';
 import RexFace from './RexFace';
 import { awaitingRexReply, rexFaceState } from '../lib/rexFace';
+import { REX_FACE_COLORS } from '../lib/rexFace';
 
 const LUNA_LANES = [
   { name: 'Flip', detail: 'Owner. Reads every lane.', initial: 'F', badge: 'bg-zinc-700 text-white border-zinc-400', icon: null, active: false },
@@ -263,6 +264,13 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   // Banner group chat: true while the voice group room (the banner view)
   // is open instead of the normal panel body.
   const [groupOpen, setGroupOpen] = useState(false);
+  // Rex's face, expanded full screen (Dec 28, 2026): Flip taps the
+  // face in the panel and it fills his device screen, still driven by
+  // the same live rexState; tapping it again (or the close control)
+  // returns to the Hub exactly as it was. Pure view state — speech,
+  // the mic, and the conversation are untouched by it.
+  const [faceFull, setFaceFull] = useState(false);
+  const faceFullRef = useRef<HTMLDivElement>(null);
   const [messages, setMessages] = useState<HubMessage[]>([]);
   const [listening, setListening] = useState(false);
   const recognitionRef = useRef<any>(null);
@@ -695,6 +703,34 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // ── Rex's face, full screen (Dec 28, 2026) ─────────────────────────
+  // Flip's order: "expand to full screen on my device for your face
+  // expressions." The overlay alone already fills the viewport; the
+  // Fullscreen API is only a best-effort bonus on top — if it is
+  // unavailable or denied, the expanded face still works, and nothing
+  // about the feature waits on it. Escape closes too, same as the X.
+  const openFaceFull = () => { setFaceFull(true); };
+  const closeFaceFull = () => {
+    setFaceFull(false);
+    try {
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => { /* already out */ });
+      }
+    } catch { /* fullscreen unavailable — nothing to exit */ }
+  };
+  useEffect(() => {
+    if (!faceFull) return;
+    const el = faceFullRef.current as any;
+    try {
+      const p = el?.requestFullscreen?.();
+      if (p && typeof p.catch === 'function') p.catch(() => { /* denied — the overlay is the full-screen feel */ });
+    } catch { /* fullscreen unavailable — the overlay is the full-screen feel */ }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeFaceFull(); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [faceFull]);
+
   // Quick-talk mode (the "Talk to Luna" button): one tap straight in,
   // skipping the menu. Luna introduces herself out loud once and the mic
   // starts listening right away where speech recognition is available.
@@ -871,7 +907,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
               </span>
             </div>
           )}
-          <div className="mb-4 rounded-xl bg-slate-800/70 border border-orange-500/30 px-3.5 py-2.5">
+          <div className="mb-4 cursor-pointer rounded-xl bg-slate-800/70 border border-orange-500/30 px-3.5 py-2.5" onClick={openFaceFull} role="button" aria-label="Expand Rex's face to full screen" title="Tap to see Rex's face full screen">
             <RexFace state={rexState} />
           </div>
           <p className="text-sm text-slate-400 mb-4">Everybody reads. Nobody rewrites another&apos;s notes.</p>
@@ -952,6 +988,25 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
           </div>
         </div>
       </div>
+      {faceFull && (
+        <div
+          ref={faceFullRef}
+          className="fixed inset-0 z-[80] flex flex-col"
+          style={{ backgroundColor: REX_FACE_COLORS.background }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Rex's face — full screen"
+        >
+          <div className="flex flex-none items-center justify-end px-4 py-3">
+            <button onClick={closeFaceFull} aria-label="Close full-screen face" title="Back to the Hub" className="p-2 rounded-full text-slate-300 hover:text-white hover:bg-slate-800 transition-colors">
+              <X className="w-6 h-6" />
+            </button>
+          </div>
+          <div className="flex-1 min-h-0">
+            <RexFace state={rexState} large micOpen={openMic} onToggleMic={toggleOpenMic} onPress={closeFaceFull} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
