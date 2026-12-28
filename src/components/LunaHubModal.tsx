@@ -7,6 +7,7 @@ import {
   detectFreshArrivals,
 } from '../lib/hubVoiceRelay';
 import RexFace from './RexFace';
+import { OpenMicYield } from '../lib/openMicYield';
 import { awaitingRexReply, rexFaceState } from '../lib/rexFace';
 import { REX_FACE_COLORS } from '../lib/rexFace';
 
@@ -295,6 +296,33 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   // current `selected` lane); the restart timer reaches the freshest
   // copy through this ref, mirrored the same way listenOnRef is.
   const startListeningRef = useRef<((continuous?: boolean) => void) | null>(null);
+  // ── Open mic ⇄ speech yield (Dec 28, 2026 fix) ─────────────────────
+  // Flip's report: with Open Mic on, replies posted but never spoke.
+  // The echo guard only deferred recognition RESTARTS while the panel
+  // spoke — a recognition session already running was never stopped,
+  // and on Android Chrome an utterance issued while recognition holds
+  // the microphone never starts sounding (the speak watchdog then
+  // silently discarded each unheard line as a "jam"). The yield
+  // controller (../lib/openMicYield) fixes the shape: any panel speech
+  // rests the recognizer first, speech plays in full, and open mic
+  // resumes listening on its own once the conversation goes quiet.
+  // With open mic off the controller is inert — nothing here changes
+  // the push-to-talk experience.
+  const openMicYieldRef = useRef<OpenMicYield | null>(null);
+  if (openMicYieldRef.current === null) {
+    openMicYieldRef.current = new OpenMicYield({
+      stopRecognition: () => {
+        if (openMicRestartRef.current !== null) {
+          window.clearTimeout(openMicRestartRef.current);
+          openMicRestartRef.current = null;
+        }
+        try { recognitionRef.current?.stop(); } catch { /* already ended */ }
+      },
+      startRecognition: () => { startListeningRef.current?.(true); },
+      setTimer: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimer: (id) => window.clearTimeout(id as number),
+    });
+  }
   // Flip's just-spoken lines that have not landed in the bridge yet. They
   // render instantly from local state; the poll below keeps them visible
   // until the bridge copy shows up, so his words never vanish on a hiccup.
@@ -349,6 +377,10 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     speaker: string,
     opts?: { queue?: boolean; onEnd?: () => void },
   ) => {
+    // Yield the mic to the speaker BEFORE the utterance is issued:
+    // while open mic is on, the recognizer rests for the whole line
+    // (see openMicYield above). No-op when open mic is off.
+    openMicYieldRef.current?.speechStarted();
     if (!opts?.queue) setActiveSpeaker(null);
     speak(text, speaker, {
       queue: opts?.queue,
@@ -356,6 +388,13 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
       onEnd: () => {
         setActiveSpeaker((cur) => (cur === speaker ? null : cur));
         opts?.onEnd?.();
+        // Speech over: if the arrival queue is still draining, its
+        // next line already re-rested the mic through speechStarted;
+        // otherwise the yield controller brings open mic back on its
+        // own once the room stays quiet. speakActiveRef is declared
+        // with the queue just below; this runs at call time, after
+        // the whole component body has executed.
+        openMicYieldRef.current?.speechEnded(speakActiveRef.current);
       },
     });
   };
@@ -409,6 +448,11 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     if (!next) {
       speakActiveRef.current = false;
       clearSpeakWatchdog();
+      // The conversation is fully spoken: hand the mic-yield back so
+      // open mic resumes listening. This branch is also the watchdog's
+      // exit, so the mic can never be stranded rested by a jammed line
+      // whose end event never fired.
+      openMicYieldRef.current?.queueDrained();
       return;
     }
     speakActiveRef.current = true;
@@ -572,6 +616,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   const stopOpenMic = () => {
     openMicStopRef.current = true;
     openMicRef.current = false;
+    openMicYieldRef.current?.openMicStopped();
     if (openMicRestartRef.current !== null) {
       window.clearTimeout(openMicRestartRef.current);
       openMicRestartRef.current = null;
@@ -588,6 +633,9 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     openMicRestartRef.current = window.setTimeout(() => {
       openMicRestartRef.current = null;
       if (!openMicRef.current || openMicStopRef.current) return;
+      // Rested for speech: the yield controller owns the resume —
+      // restarting here would hand the microphone back mid-reply.
+      if (openMicYieldRef.current?.isRested()) return;
       if (speakActiveRef.current) { scheduleOpenMicRestart(); return; }
       startListeningRef.current?.(true);
     }, 350);
@@ -606,6 +654,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     openMicStopRef.current = false;
     openMicRef.current = true;
     setOpenMic(true);
+    openMicYieldRef.current?.openMicStarted();
     startListening(true);
   };
 
@@ -615,6 +664,11 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
         ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
         : null;
     if (!SpeechRecognitionCtor || listening) return;
+    // Rested for speech (open mic only): continuous listening stays
+    // down until the yield controller resumes it — a stray restart
+    // must not grab the microphone back while a reply is speaking.
+    // Push-to-talk (continuous = false) is never gated by the rest.
+    if (continuous && openMicYieldRef.current?.isRested()) return;
     // Rex's own microphone switch (header Microphone button) is Off —
     // Rex does not listen. Both the Talk button and quick-talk's
     // auto-start come through here, so this one check covers both.
@@ -695,6 +749,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   useEffect(() => () => {
     openMicStopRef.current = true;
     openMicRef.current = false;
+    openMicYieldRef.current?.openMicStopped();
     if (openMicRestartRef.current !== null) {
       window.clearTimeout(openMicRestartRef.current);
       openMicRestartRef.current = null;
