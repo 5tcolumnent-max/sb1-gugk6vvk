@@ -52,7 +52,13 @@ export interface OpenMicYieldHooks {
 // How long after speech fully ends before the mic comes back. Long
 // enough for the speech engine's tail (and a chained next line's
 // start) to settle; short enough that Flip can answer back naturally.
-export const OPEN_MIC_RESUME_DELAY_MS = 400;
+// Tightened 400 → 150 ms (Dec 28, 2026, Flip: "tighten up the
+// response time and on open mic"). Safe at 150: a chained line's
+// speechStarted() cancels any pending resume outright (epoch bump +
+// cancelResume), so this delay never gates the next spoken line —
+// it only covers the TTS tail after the LAST line, and Android's
+// recognition start adds its own latency before the mic is live.
+export const OPEN_MIC_RESUME_DELAY_MS = 150;
 
 export class OpenMicYield {
   private hooks: OpenMicYieldHooks;

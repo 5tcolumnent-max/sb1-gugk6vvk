@@ -602,7 +602,8 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   // Continuous recognition on Android Chrome ends itself constantly —
   // on silence, on a network hiccup, on a server-side timeout. That is
   // normal weather, not failure: while openMic is on, every end/error
-  // that is not a deliberate stop schedules a restart ~350 ms later.
+  // that is not a deliberate stop schedules a restart ~150 ms later
+  // (OPEN_MIC_RESTART_DELAY_MS).
   // Three errors ARE a real stop — 'not-allowed' / 'service-not-
   // allowed' (mic permission denied or revoked) and 'audio-capture'
   // (no working microphone): open mic turns itself off rather than
@@ -627,6 +628,15 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     setMicOn(false);
   };
 
+  // Open-mic restart cadence (tightened Dec 28, 2026, was 350 ms —
+  // Flip: "tighten up the response time and on open mic"): how long
+  // after a continuous session ends or errors before listening
+  // resumes while open mic is on. Safe to shorten: the hard errors
+  // (not-allowed / service-not-allowed / audio-capture) still stop
+  // open mic outright, and every retry still waits for a full
+  // start→end round trip, so a shorter delay cannot spin a hot loop.
+  const OPEN_MIC_RESTART_DELAY_MS = 150;
+
   const scheduleOpenMicRestart = () => {
     if (!openMicRef.current || openMicStopRef.current) return;
     if (openMicRestartRef.current !== null) return;
@@ -638,7 +648,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
       if (openMicYieldRef.current?.isRested()) return;
       if (speakActiveRef.current) { scheduleOpenMicRestart(); return; }
       startListeningRef.current?.(true);
-    }, 350);
+    }, OPEN_MIC_RESTART_DELAY_MS);
   };
 
   const toggleOpenMic = () => {
