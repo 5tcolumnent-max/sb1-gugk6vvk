@@ -6,6 +6,8 @@ import {
   HUB_POLL_INTERVAL_MS,
   detectFreshArrivals,
 } from '../lib/hubVoiceRelay';
+import RexFace from './RexFace';
+import { awaitingRexReply, rexFaceState } from '../lib/rexFace';
 
 const LUNA_LANES = [
   { name: 'Flip', detail: 'Owner. Reads every lane.', initial: 'F', badge: 'bg-zinc-700 text-white border-zinc-400', icon: null, active: false },
@@ -795,6 +797,18 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
     );
   };
 
+  // ── Rex's face (Dec 28, 2026) ────────────────────────────────────────
+  // Flip asked to SEE expressions while he and Rex speak, so he can
+  // tell what Rex is doing. The state comes only from real signals in
+  // this panel: activeSpeaker (a Rex utterance's actual start/end),
+  // the mic's `listening` state, and whether Flip's latest line to Rex
+  // is still waiting on Rex's reply on the bridge. Model: ../lib/rexFace.
+  const rexState = rexFaceState({
+    activeSpeaker,
+    micListening: listening,
+    awaitingRexReply: awaitingRexReply(messages),
+  });
+
   return (
     <div
       ref={overlayRef}
@@ -841,6 +855,9 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
               </span>
             </div>
           )}
+          <div className="mb-4 rounded-xl bg-slate-800/70 border border-orange-500/30 px-3.5 py-2.5">
+            <RexFace state={rexState} />
+          </div>
           <p className="text-sm text-slate-400 mb-4">Everybody reads. Nobody rewrites another&apos;s notes.</p>
           {expanded ? (
 <div className="space-y-4">
