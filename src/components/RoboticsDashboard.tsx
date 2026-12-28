@@ -24,6 +24,8 @@ import WakeResponsePanel from './WakeResponsePanel';
 import StageTwoPanel from './StageTwoPanel';
 import EvolveSimulationPanel from './EvolveSimulationPanel';
 import SkinIntegrityPanel from './SkinIntegrityPanel';
+import AskLunaPanel from './AskLunaPanel';
+import WebLookupPanel from './WebLookupPanel';
 import { useAuth } from '../lib/authContext';
 
 type DroneType = 'aerial' | 'aquatic';
@@ -495,6 +497,10 @@ export default function RoboticsDashboard() {
       <EvolveSimulationPanel />
 
       <SkinIntegrityPanel />
+
+      <AskLunaPanel />
+
+      <WebLookupPanel />
     </div>
   );
 }
