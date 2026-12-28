@@ -7,6 +7,7 @@ import {
   detectFreshArrivals,
 } from '../lib/hubVoiceRelay';
 import RexFace from './RexFace';
+import RexTelemetry from './RexTelemetry';
 import { OpenMicYield } from '../lib/openMicYield';
 import { awaitingRexReply, rexFaceState } from '../lib/rexFace';
 import { REX_FACE_COLORS } from '../lib/rexFace';
@@ -1068,7 +1069,16 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
             </button>
           </div>
           <div className="flex-1 min-h-0">
-            <RexFace state={rexState} large micOpen={openMic} onToggleMic={toggleOpenMic} onPress={closeFaceFull} />
+            {/* Rex telemetry (Dec 28, 2026): the expanded face view is
+                the face-to-face conversation, so Rex's eye lives here —
+                the same large face as faceMain, the small face as the
+                swap inset. Telemetry owns only the camera and the
+                layout swap; the face, the mic emblem inside it, and
+                closeFaceFull are exactly as PR #24 left them. */}
+            <RexTelemetry
+              faceMain={<RexFace state={rexState} large micOpen={openMic} onToggleMic={toggleOpenMic} onPress={closeFaceFull} />}
+              faceInset={<RexFace state={rexState} size={64} />}
+            />
           </div>
         </div>
       )}
