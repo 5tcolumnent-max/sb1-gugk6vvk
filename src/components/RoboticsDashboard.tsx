@@ -20,6 +20,7 @@ import { supabase } from '../lib/supabase';
 import PrototypeOnePanel from './PrototypeOnePanel';
 import PowerStatePanel from './PowerStatePanel';
 import FeedVoicePanel from './FeedVoicePanel';
+import WakeResponsePanel from './WakeResponsePanel';
 import StageTwoPanel from './StageTwoPanel';
 import EvolveSimulationPanel from './EvolveSimulationPanel';
 import SkinIntegrityPanel from './SkinIntegrityPanel';
@@ -486,6 +487,8 @@ export default function RoboticsDashboard() {
       <PowerStatePanel />
 
       <FeedVoicePanel />
+
+      <WakeResponsePanel />
 
       <StageTwoPanel />
 

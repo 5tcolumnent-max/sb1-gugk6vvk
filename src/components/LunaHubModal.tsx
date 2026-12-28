@@ -11,7 +11,7 @@ const LUNA_LANES = [
   { name: 'Flip', detail: 'Owner. Reads every lane.', initial: 'F', badge: 'bg-zinc-700 text-white border-zinc-400', icon: null, active: false },
   { name: 'Luna', detail: 'Keeper of the hub.', initial: 'L', badge: 'bg-blue-900 text-sky-200 border-sky-300/60', icon: 'moon', active: true },
   { name: 'Moon', detail: 'Messenger lane.', initial: 'M', badge: 'bg-slate-200 text-slate-800 border-slate-300', icon: null, active: false },
-  { name: 'Rex', detail: 'App + Prototype One.', initial: 'R', badge: 'bg-teal-700 text-teal-100 border-teal-300/60', icon: null, active: false },
+  { name: 'Rex', detail: 'App + Prototype One.', initial: 'R', badge: 'bg-orange-700 text-orange-100 border-orange-300/60', icon: null, active: false },
   { name: 'Gemini', detail: 'Edge correspondent — messages carried by Flip.', initial: 'G', badge: 'bg-gradient-to-br from-violet-600 to-blue-500 text-white border-violet-300/60', icon: null, active: false },
   { name: 'Linda', detail: 'Through Flip only.', initial: 'L', badge: 'bg-amber-500 text-amber-950 border-amber-300', icon: 'heart', active: false },
 ];
@@ -97,7 +97,7 @@ async function postHubMessage(lane: string, text: string): Promise<boolean> {
 const SPEAKER_BUBBLES: Record<string, string> = {
   Flip: 'bg-slate-800 text-slate-200',
   Luna: 'bg-sky-500/15 border border-sky-500/30 text-sky-100',
-  Rex: 'bg-teal-500/15 border border-teal-500/30 text-teal-50',
+  Rex: 'bg-orange-500/15 border border-orange-500/30 text-orange-50',
 };
 
 const SPEAKER_AVATAR_ALT: Record<string, string> = {
@@ -637,7 +637,7 @@ export default function LunaHubModal({ onClose, quickTalk = false }: { onClose: 
             <span className="rounded-full bg-slate-950/70 px-2 py-0.5 text-[10px] font-bold text-white">Flip</span>
           </div>
           <div className="absolute right-3 top-3 flex flex-col items-center gap-1">
-            <span className="relative flex h-11 w-11 items-center justify-center rounded-full border-2 bg-teal-950/80 transition-all duration-300" style={{ borderColor: rexLit ? '#5eead4' : 'rgba(45, 212, 191, 0.45)', boxShadow: rexLit ? '0 0 18px 3px rgba(45, 212, 191, 0.65)' : 'none', opacity: rexLit ? 1 : 0.85 }} title="Rex — present">
+            <span className="relative flex h-11 w-11 items-center justify-center rounded-full border-2 bg-orange-950/80 transition-all duration-300" style={{ borderColor: rexLit ? '#fdba74' : 'rgba(249, 115, 22, 0.45)', boxShadow: rexLit ? '0 0 18px 3px rgba(249, 115, 22, 0.65)' : 'none', opacity: rexLit ? 1 : 0.85 }} title="Rex — present">
               <img src="/assets/rex-paw.svg" alt="Rex paw print" className="h-6 w-6" />
             </span>
             <span className="rounded-full bg-slate-950/70 px-2 py-0.5 text-[10px] font-bold text-white">Rex</span>

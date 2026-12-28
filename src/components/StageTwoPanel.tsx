@@ -112,7 +112,9 @@ export default function StageTwoPanel() {
             What Rex knows about his Stage Two design. Stage Two command:{' '}
             {EVOLVE_COMMAND_LABEL} — we ask Rex to evolve, and once he
             evolves he turns into the e-dirt bike. Design paper, Dec 26,
-            2026 — Luna’s draft half, reconciliation with Moon pending.
+            2026 — Luna’s draft half, reconciled with Moon’s structural
+            packet Dec 26, 2026; conformed to Flip’s Dec 27, 2026
+            adoptions A1–A8.
           </p>
         </div>
         <span className="ml-auto text-[11px] font-semibold uppercase tracking-wide text-amber-300 bg-amber-400/10 border border-amber-400/30 rounded-full px-2.5 py-1">

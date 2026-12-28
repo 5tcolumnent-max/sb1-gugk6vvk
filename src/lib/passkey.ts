@@ -24,7 +24,7 @@ export function isPasskeySupported(): boolean {
     return typeof window !== 'undefined' && !!window.PublicKeyCredential;
 }
 
-export function getPasskeyStatus(): { supported: boolean; enrolled: boolean } {
+export function getPasskeyStatus(): { supported: boolean; enrolled: boolean; count: number } {
     const supported = isPasskeySupported();
     let enrolled = false;
     try {
@@ -32,7 +32,7 @@ export function getPasskeyStatus(): { supported: boolean; enrolled: boolean } {
     } catch {
         enrolled = false;
     }
-    return { supported, enrolled };
+    return { supported, enrolled, count: enrolled ? 1 : 0 };
 }
 
 export async function registerPasskey(): Promise<{ ok: boolean; error?: string }> {

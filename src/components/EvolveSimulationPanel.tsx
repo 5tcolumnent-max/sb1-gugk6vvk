@@ -249,9 +249,13 @@ function SideFigure({
         )}
       </g>
 
-      {/* seat (Step 8) — the SKERI seat, Flip's riding seat, deployed
-          on the torso/pelvis top line; its whole travel path carries
-          the clearance gate (no rubbing, no tearing). */}
+      {/* seat (Step 8) — the SKERI seat, Flip's riding seat. Under
+          A8 (Dec 27, 2026) it is BUILT INTO HIS BACK: in biped form it
+          rides flat against his back (drawn on the back inside the
+          tipping group below); at Step 8 the integrated seat/torso
+          lock is verified and the seat reads on the top line. Its
+          lock engagement carries the clearance gate (no rubbing, no
+          tearing). */}
       <g style={op(pose.seat)}>
         <polygon points="116,99 168,99 171,110 120,110" fill="#334155" stroke="#e2e8f0" strokeWidth="1.5" />
         {!mirror && (
@@ -292,6 +296,19 @@ function SideFigure({
       >
         <rect x="155" y="58" width="26" height="52" rx="3" fill="#1e293b" stroke="#e2e8f0" strokeWidth="2" />
         <line x1="155" y1="84" x2="181" y2="84" stroke="#475569" strokeWidth="1.5" />
+        {/* seat carried on his back (A8) — flat against the back,
+            parallel, attached at the top only; it is his protective
+            back pad in this form. It tips WITH the torso (it is built
+            into his back) and cross-fades out as Step 8 verifies the
+            integrated lock and the top-line seat reads in. */}
+        <g style={op(1 - pose.seat)}>
+          <rect x="147" y="60" width="6" height="48" rx="2" fill="#334155" stroke="#e2e8f0" strokeWidth="1.5" />
+          {!mirror && (
+            <text x="143" y="56" textAnchor="end" fontSize="8.5" fill="#94a3b8">
+              seat — on his back
+            </text>
+          )}
+        </g>
         <g style={op(1 - pose.headTuck)}>
           <rect x="157" y="27" width="22" height="27" rx="4" fill="#0f172a" stroke="#e2e8f0" strokeWidth="2" />
           <line x1="163" y1="42" x2="173" y2="42" stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" />
@@ -575,6 +592,17 @@ function MotoBackView({ pose }: { pose: SimAnimPose }) {
       <g style={op(pose.chain)}>
         <line x1="188" y1="116" x2="188" y2="154" stroke="#94a3b8" strokeWidth="2.5" />
         <circle cx="188" cy="162" r="6" fill="none" stroke="#e2e8f0" strokeWidth="2.5" />
+      </g>
+
+      {/* seat carried flat on his back (A8) — from behind, the seat
+          IS the back panel in biped form: flat, parallel, attached
+          at the top only, his protective back pad. It cross-fades
+          out as Step 8 verifies the integrated lock. */}
+      <g style={op(1 - pose.seat)}>
+        <polygon points="142,62 198,62 200,100 140,100" fill="#334155" stroke="#e2e8f0" strokeWidth="1.5" />
+        <text x="170" y="56" textAnchor="middle" fontSize="8.5" fill="#94a3b8">
+          seat — flat on his back
+        </text>
       </g>
 
       {/* seat (Step 8) */}
@@ -899,8 +927,9 @@ function EvolveVisual({
           <dt className="text-slate-500 w-24 shrink-0">Wheels</dt>
           <dd className="text-slate-300">
             Design record: 14 in front / 12 in rear — big wheel front,
-            small wheel back; the rear lower leg runs ~1 in longer (the
-            compensation) so the chassis sits level.
+            small wheel back; the rear wheel mounts on the rear axle
+            between BOTH folded legs (two-sided mount, A1) — no length
+            compensation; the mount sits the chassis level by itself.
           </dd>
         </div>
       </dl>
