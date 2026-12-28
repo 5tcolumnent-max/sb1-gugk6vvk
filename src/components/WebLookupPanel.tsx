@@ -7,19 +7,13 @@ import { supabase } from '../lib/supabase';
  * (the `web-lookup` Supabase Edge Function) instead of the phone
  * merely opening Chrome.
  *
- * STAGED Dec 28, 2026 — a NEW standalone file, additive only. It
- * modifies, replaces, and mounts nothing: no existing component is
- * touched, and this panel is not mounted anywhere yet. Mounting it
- * (one additive import + mount line in a dashboard) is a merge-time
- * step that waits for Flip's merge word, per the standing pattern.
- *
- * Honest state, on purpose: the lane has NO provider and NO API
- * key yet (both are Flip's steps — provider choice, then the key
- * via secure entry, stored as a Supabase secret). Until the
- * back-end function is deployed with that secret set, it answers
- * `lane_not_configured`, and this panel shows that plainly instead
- * of pretending to search. Provider pricing is UNKNOWN and is
- * stated nowhere.
+ * Added Dec 28, 2026 — a NEW standalone file, additive only.
+ * Mounted in RoboticsDashboard (PR #16). The lane is LIVE: the
+ * provider is Tavily (slot filled, PR #17), the key is stored as
+ * the `WEB_LOOKUP_API_KEY` Supabase secret, and the `web-lookup`
+ * edge function is deployed and answering. If the back-end ever
+ * answers `lane_not_configured`, this panel still shows that
+ * plainly instead of pretending to search.
  */
 
 interface WebLookupResult {
@@ -43,6 +37,11 @@ const NOT_CONFIGURED_FALLBACK =
 export default function WebLookupPanel() {
   const [query, setQuery] = useState('');
   const [state, setState] = useState<PanelState>({ kind: 'idle' });
+
+  function clearSearch() {
+    setQuery('');
+    setState({ kind: 'idle' });
+  }
 
   async function runLookup() {
     const q = query.trim();
@@ -139,8 +138,8 @@ export default function WebLookupPanel() {
             sources, not the phone just opening Chrome.
           </p>
         </div>
-        <span className="ml-auto text-[11px] font-semibold uppercase tracking-wide text-amber-300 bg-amber-400/10 border border-amber-400/30 rounded-full px-2.5 py-1">
-          Staged — not live
+        <span className="ml-auto text-[11px] font-semibold uppercase tracking-wide text-emerald-300 bg-emerald-400/10 border border-emerald-400/30 rounded-full px-2.5 py-1">
+          Live
         </span>
       </div>
 
@@ -155,6 +154,16 @@ export default function WebLookupPanel() {
           placeholder="What should Rex look up?"
           className="flex-1 min-w-0 rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
         />
+        {query.length > 0 && (
+          <button
+            type="button"
+            onClick={clearSearch}
+            aria-label="Clear search"
+            className="shrink-0 rounded-lg border border-slate-600 bg-slate-800 px-2.5 py-2 text-sm font-medium leading-none text-slate-300"
+          >
+            ×
+          </button>
+        )}
         <button
           type="button"
           onClick={() => void runLookup()}
