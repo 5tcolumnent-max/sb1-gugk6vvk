@@ -22,6 +22,17 @@
  *   timer of its own.
  */
 
+/* Resolve an app URL against this worker's scope. Push payloads
+ * carry root-relative URLs (`/?action=open-hub...`) written when the
+ * app lived at a domain root; resolving them against the scope
+ * keeps the same file correct at a root (Netlify) and under a
+ * subpath (GitHub Pages) with no payload change needed. */
+function resolveAppUrl(url) {
+  if (!url) return self.registration.scope + '?action=open-hub';
+  if (/^https?:\/\//.test(url)) return url;
+  return self.registration.scope + url.replace(/^\//, '');
+}
+
 /* A push with no/invalid payload still has to show something —
  * Flip should never get a silent or blank notification. */
 self.addEventListener('push', (event) => {
@@ -37,8 +48,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
-      icon: '/assets/rex-paw.svg',
-      badge: '/assets/rex-paw.svg',
+      icon: self.registration.scope + 'assets/rex-paw.svg',
+      badge: self.registration.scope + 'assets/rex-paw.svg',
       tag: 'rex-notify',
       renotify: true,
       data: { url: payload.url },
@@ -48,7 +59,7 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const target = (event.notification.data && event.notification.data.url) || '/?action=open-hub';
+  const target = resolveAppUrl(event.notification.data && event.notification.data.url);
 
   event.waitUntil(
     self.clients
