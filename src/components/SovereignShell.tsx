@@ -888,8 +888,8 @@ export default function SovereignShell() {
         <ThreatAlertBanner />
         <main className={`flex-1 overflow-y-auto pb-16 md:pb-0 ${activeSection === 'dashboard' ? '' : 'p-4 md:p-6'}`}>
           {activeSection === 'dashboard' && (
-            <div className="relative">
-              <div className="absolute top-4 right-4 md:right-6 z-[60] flex items-center gap-2">
+            <div>
+              <div className="max-w-7xl mx-auto px-4 md:px-6 py-3 md:py-4 flex items-center justify-end gap-2">
                 <button
                   onClick={() => setEvidenceModalOpen(true)}
                   className="hidden md:flex items-center gap-2 px-4 py-2 rounded-xl bg-red-700 border border-red-600 text-white text-xs font-bold hover:bg-red-600 active:scale-95 transition-all shadow-lg shadow-red-950/50"
