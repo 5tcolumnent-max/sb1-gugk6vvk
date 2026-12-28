@@ -16,13 +16,20 @@
  * normalized result list. The key lives ONLY here, as a Supabase
  * secret — never in the front end, never in code.
  *
- * What it honestly is NOT, yet:
- * - No search provider has been chosen (Flip's decision). The
- *   provider call sits behind the PROVIDER SLOT below.
- * - No API key exists yet. With the WEB_LOOKUP_API_KEY secret
- *   absent, every request fails honestly with `lane_not_configured`
- *   — this function never fabricates results.
- * - Pricing for any provider is UNKNOWN and is stated nowhere here.
+ * Provider status (updated Dec 28, 2026):
+ * - Provider CHOSEN by Flip Dec 28, 2026: Tavily. The PROVIDER
+ *   SLOT below is filled with Tavily's real request/response
+ *   shapes, verified live from Luna's side the same day (the key
+ *   Flip entered through secure entry returned real results).
+ * - The key exists in Flip's secure vault. This function reads
+ *   ONLY the WEB_LOOKUP_API_KEY Supabase secret, which is set as
+ *   a separate step (Flip's paste into the Supabase dashboard —
+ *   the vault never hands the raw key to anyone, Luna included).
+ *   Until that secret is set, every request still fails honestly
+ *   with `lane_not_configured` — this function never fabricates
+ *   results.
+ * - Tavily's free tier (1,000 credits/month) is what Flip signed
+ *   up for; no paid plan was taken and no price is promised here.
  */
 
 // ── Normalized shapes (the contract with the front-end panel) ───
@@ -63,33 +70,30 @@ const MAX_QUERY_CHARS = 500;
 const DEFAULT_RESULT_COUNT = 5;
 const MAX_RESULT_COUNT = 10;
 
-// ── PROVIDER SLOT ────────────────────────────────────────────────
+// ── PROVIDER SLOT — FILLED: Tavily (Flip's choice, Dec 28, 2026) ──
 //
-// TODO(provider): Flip has not chosen a search provider yet
-// (Dec 28, 2026). When he does, the provider-specific pieces land
-// in exactly three places, all marked in this file:
+// Tavily's search endpoint, request shape and response shape were
+// verified against Tavily's own docs and by a live call from
+// Luna's side on Dec 28, 2026:
+//   - POST https://api.tavily.com/search
+//   - Key travels as an Authorization: Bearer header.
+//   - Body: { query, max_results }.
+//   - Response: { results: [{ title, url, content, ... }] },
+//     where `content` is the result text the panel shows as the
+//     snippet.
 //
-//   1. PROVIDER_ENDPOINT below — the provider's search endpoint.
-//   2. buildProviderRequest() — the provider's request shape
-//      (endpoint URL/params, where the key travels, body shape).
-//   3. mapProviderResponse() — the provider's response shape,
-//      mapped onto WebLookupResult[].
-//
-// Until PROVIDER_ENDPOINT is set, the handler answers
-// `provider_not_selected` (after the key check) instead of calling
-// anything. No provider is assumed, no endpoint is guessed, and no
-// price is stated anywhere in this lane.
+// The `provider_not_selected` gate below stays in the code as a
+// guard, but with the endpoint set it no longer triggers.
 
-const PROVIDER_ENDPOINT: string | null = null;
+const PROVIDER_ENDPOINT: string | null = 'https://api.tavily.com/search';
 
 function buildProviderRequest(
   query: string,
   count: number,
   apiKey: string,
 ): { url: string; init: RequestInit } {
-  // PLACEHOLDER SHAPE — replace with the chosen provider's real
-  // request format when the provider is picked. Generic JSON POST
-  // carrying the query, key in the Authorization header.
+  // Tavily request shape: JSON POST, key in the Authorization
+  // header, result count carried as `max_results`.
   return {
     url: PROVIDER_ENDPOINT as string,
     init: {
@@ -98,16 +102,16 @@ function buildProviderRequest(
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
       },
-      body: JSON.stringify({ query, count }),
+      body: JSON.stringify({ query, max_results: count }),
     },
   };
 }
 
 function mapProviderResponse(payload: unknown): WebLookupResult[] {
-  // PLACEHOLDER MAPPING — replace with the chosen provider's real
-  // response shape. Defensively reads a `results` array whose items
-  // carry title/url/snippet under their common alias keys; anything
-  // unrecognized maps to an empty list rather than invented results.
+  // Tavily response mapping: reads the `results` array; each item's
+  // `content` field is the snippet. The alias keys stay as a
+  // defensive fallback; anything unrecognized maps to an empty
+  // list rather than invented results.
   const items =
     payload !== null &&
     typeof payload === 'object' &&
@@ -128,7 +132,7 @@ function mapProviderResponse(payload: unknown): WebLookupResult[] {
     };
     const title = pick('title', 'name');
     const url = pick('url', 'link', 'href');
-    const snippet = pick('snippet', 'text', 'description');
+    const snippet = pick('content', 'snippet', 'text', 'description');
     if (url.length === 0) continue;
     out.push({ title, url, snippet });
   }
@@ -182,9 +186,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
   if (!apiKey) {
     return fail(
       'lane_not_configured',
-      'Web lookup lane is not configured: no search provider has ' +
-        'been chosen and no API key is stored yet. This is a Flip ' +
-        'step (provider choice, then key via secure entry).',
+      'Web lookup lane is not configured: the provider (Tavily) ' +
+        'is chosen and the key is in Flip\'s vault, but the ' +
+        'WEB_LOOKUP_API_KEY back-end secret has not been set yet. ' +
+        'That is one paste in the Supabase dashboard (Flip step).',
       503,
     );
   }
