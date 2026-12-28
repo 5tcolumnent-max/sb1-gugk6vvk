@@ -32,6 +32,11 @@
 //     feed model — the biped-side systems the mechanical page tracks).
 //   - printer-casing-patterns-2026-12-26.md (Color Code Conduct: the six
 //     systems; final color-to-system mapping is Flip's ruling, pending).
+//   - Conformed Dec 27, 2026 with stageTwo.ts to Flip's adoptions
+//     A1–A8 and the SKERI drivetrain correction: deployment agent
+//     adopted (A2/A3/A4), head/camera arrangement specified (A7R), seat
+//     carried on his back (A8), center-motor chain facts corrected,
+//     weight estimate ruled (Dec 27, 2026).
 
 import {
   CHAIN_LINE,
@@ -381,7 +386,7 @@ export const SIM_SYSTEMS: SimSystem[] = [
           status: 'design',
         },
         {
-          label: 'Hub motor',
+          label: 'Center motor',
           value: 'Item 2 — 2000W, peak 3200W.',
           status: 'design',
         },
@@ -458,10 +463,13 @@ export const SIM_SYSTEMS: SimSystem[] = [
         {
           label: 'Deployment agent (Steps 5–7)',
           value:
-            'UNKNOWN — whether Rex’s own joints perform the fork, ' +
-            'wheel, and chain mounts, or Flip’s hands fit them, is not ' +
-            'settled in any file (Moon Q1).',
-          status: 'unknown',
+            'ADOPTED (Flip, Dec 27, 2026 — Moon Q1 closed): the ' +
+            'shoulder-servo push-rod linkage, coupled to the Step 1 ' +
+            'arm tuck, pushes the front-panel-parked fork into road ' +
+            'position; the center-motor belt PTO (item 22) assists; ' +
+            'pull-pin disconnect; shoulders can finish alone; L7 ' +
+            'holds the fork.',
+          status: 'design',
         },
       ],
     },
@@ -492,8 +500,10 @@ export const SIM_SYSTEMS: SimSystem[] = [
           label: 'Fold positions',
           value:
             'Spine tipped to the top-frame position (≈90°, DERIVED), ' +
-            'waist neutral, legs folded to the peg line, arms flat ' +
-            'along the torso sides as the steering.',
+            'waist neutral, legs folded to the peg line and BOTH ' +
+            'mounted on the rear axle, two-sided (A1), arms flat ' +
+            'along the torso sides as the steering, head folded and ' +
+            'rotated 180° (A7R).',
           status: 'design',
         },
         {
@@ -600,16 +610,22 @@ export const SIM_SYSTEMS: SimSystem[] = [
         {
           label: 'Head in moto form',
           value:
-            'Tucked flat against the torso top (Step 2, lock L11); ' +
-            'the docked phone’s face is protected against the torso.',
+            'Folded AND rotated 180° on the Huffy neck pivot (Step 2, ' +
+            'lock L11; A7R, Dec 27, 2026): the phone’s screen faces ' +
+            'BACKWARD toward the rider as the dashboard; the rear ' +
+            '(main) camera faces FORWARD.',
           status: 'design',
         },
         {
           label: 'Camera operation in moto form',
           value:
-            'NOT SPECIFIED in the design record — no moto-form camera ' +
-            'arrangement is recorded.',
-          status: 'unknown',
+            'Specified by A7R (Dec 27, 2026): the docked phone’s rear ' +
+            '(main) camera is the forward vision in moto form; its ' +
+            'rear flash/torch is the forward auxiliary light (SKERI ' +
+            'headlight primary); GPS + internet + AI ride the same ' +
+            'docked phone — the navigation. Design only; live ' +
+            'function waits on the build and the Hub voice gate.',
+          status: 'design',
         },
         {
           label: 'Rider rear view',
@@ -678,10 +694,12 @@ export const SIM_SYSTEMS: SimSystem[] = [
         {
           label: 'Motor in biped form',
           value:
-            'Item 2’s hub motor sits low at the back of the pelvis ' +
-            'as the winch (de-laced); in moto form its shaft carries ' +
-            'the drive pulley/sprocket. The motor never leaves the ' +
-            'pelvis.',
+            'Item 2 is the SKERI’s CENTER motor (chain drive — ' +
+            'drivetrain correction, Dec 27, 2026): in biped form it ' +
+            'rides low in the pelvis as the unit’s mass and the ' +
+            'winch; in moto form its shaft carries the drive ' +
+            'pulley/sprocket, and it is also the deployment-assist ' +
+            'source (A3). The motor never leaves the pelvis.',
           status: 'design',
         },
         {
@@ -698,8 +716,10 @@ export const SIM_SYSTEMS: SimSystem[] = [
           label: 'Chain pitch class',
           value:
             'UNKNOWN — the class rated for a 2000W continuous / ' +
-            '3200W peak drive is chosen at the bench; no chain is on ' +
-            'hand (the SKERI is hub-drive and never had one).',
+            '3200W peak drive is chosen at the bench; pitch must ' +
+            'match the sprockets. Chain stock order (A6): the ' +
+            'SKERI’s own chain first, the Huffy chain next, the MX ' +
+            'chain only if needed.',
           status: 'unknown',
         },
         {
@@ -731,8 +751,10 @@ export const SIM_SYSTEMS: SimSystem[] = [
         {
           label: 'Tensioner',
           value:
-            'SET AT BUILD — type (idler vs. spring-arm) and mounting ' +
-            'point not chosen; not on hand (needs list B4).',
+            'SET AT BUILD — an INTERNAL fitment (A5): the tensioner ' +
+            'rides inside the enclosed chain run with the internal ' +
+            'guides (needs B4/B6); type (idler vs. spring-arm) and ' +
+            'mounting point decided by the measured run.',
           status: 'set_at_build',
         },
       ],
@@ -860,9 +882,10 @@ export const SIM_SYSTEMS: SimSystem[] = [
         {
           label: 'Rear mount structure (L8)',
           value:
-            'Swingarm presence UNVERIFIED — the teardown census lists ' +
-            'a swingarm class, but its presence waits on the teardown ' +
-            'bag counts.',
+            'The two-sided mount BOTH folded legs form on the rear ' +
+            'axle (A1, Dec 27, 2026). Swingarm presence UNVERIFIED — ' +
+            'the teardown census lists a swingarm class, but its ' +
+            'presence waits on the teardown bag counts.',
           status: 'unknown',
         },
         {
@@ -893,9 +916,12 @@ export const SIM_SYSTEMS: SimSystem[] = [
           label: 'SKERI seat',
           value:
             'Register row 44 remainder (SKERI donor), on hand — a ' +
-            'named part in BOTH forms (Flip, Dec 26, 2026): carried ' +
-            'on the unit in this form, deploying onto the ' +
-            'torso/pelvis top line at Step 8.',
+            'named part in BOTH forms (Flip, Dec 26, 2026), as ' +
+            'adopted (A8, Dec 27, 2026): BUILT INTO HIS BACK — lies ' +
+            'flat against his back, parallel, attached at the top ' +
+            'only, doubling as his protective back pad; in moto ' +
+            'form it is already there and locks with the torso at ' +
+            'Step 8.',
           status: 'design',
         },
         {
@@ -940,11 +966,13 @@ export const SIM_SYSTEMS: SimSystem[] = [
         {
           label: 'SKERI seat',
           value:
-            'Deployed at Step 8 (lock L9) on the torso/pelvis top ' +
-            'line — Flip’s riding seat, on hand (register row 44 ' +
-            'remainder, SKERI donor). Clearance gate on its whole ' +
-            'travel path: no rubbing, no tearing, in motion or ' +
-            'seated (Flip, Dec 26, 2026).',
+            'Already in place — built into his back (A8, Dec 27, ' +
+            '2026); at Step 8 the integrated seat/torso lock (L9 ' +
+            'with L1/L2, engaged at Step 4) is verified under load — ' +
+            'Flip’s riding seat, on hand (register row 44 remainder, ' +
+            'SKERI donor). Clearance on its lock engagement: no ' +
+            'rubbing, no tearing, in motion or seated (Flip, ' +
+            'Dec 26, 2026).',
           status: 'design',
         },
         {
@@ -1002,8 +1030,10 @@ export const SIM_SYSTEMS: SimSystem[] = [
             LOAD_FIGURES.rexEstimateLb.low +
             '–' +
             LOAD_FIGURES.rexEstimateLb.high +
-            ' lb — PENDING Flip’s ruling; the bench scale (item 50) ' +
-            'proves the real number section by section at build.',
+            ' lb — RULED by Flip, Dec 27, 2026: accepted as the ' +
+            'design figure; up to 65 lb still manageable. The bench ' +
+            'scale (item 50) proves the physical number section by ' +
+            'section at build.',
           status: 'set_at_build',
         },
       ],
@@ -1033,9 +1063,11 @@ export const SIM_SYSTEMS: SimSystem[] = [
         {
           label: 'Check input — Rex’s weight',
           value:
-            'The check runs on the computed estimate above, pending ' +
-            'Flip’s ruling and the bench scale — the cap itself is ' +
-            'not an estimate.',
+            'The check runs on the ruled estimate above (accepted ' +
+            'Dec 27, 2026; 65 lb approved maximum — at the maximum ' +
+            'the combined load is 210 lb, ~55 lb under the rating); ' +
+            'the bench scale proves the physical number — the cap ' +
+            'itself is not an estimate.',
           status: 'set_at_build',
         },
       ],

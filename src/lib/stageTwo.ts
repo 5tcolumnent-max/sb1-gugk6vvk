@@ -31,6 +31,20 @@
 //   - brain-start-integration-spec.md (the power states this knowledge
 //     sits under: the fingerprint gate and the manual emergency shutdown
 //     govern the moto form exactly as they govern the biped).
+//   - The Dec 27, 2026 adoptions (Flip's ruling, ~6:55 PM — the
+//     design-consistency audit note + the transformation draft's and the
+//     configuration paper's adoption addenda) and the same-day SKERI
+//     drivetrain correction, conformed into this model Dec 27, 2026:
+//     A1 both folded legs on the rear axle (the one-carrier-leg
+//     compensation REMOVED) · A2 shoulder-servo push-rod linkage = the
+//     deployment agent for Steps 5–7 · A3 center-motor belt PTO assist ·
+//     A4 item 22 belt medium · A5 chain FULLY INTERNAL (motor → pedal
+//     crank → rear wheel) · A6 chain stock order · A7R head folds AND
+//     rotates 180° (screen = rider dashboard, rear camera forward) · A8
+//     seat built into his back + integrated torso lock, with the seat's
+//     flat-carry specification (Flip, Dec 27, 2026, ~7:06 PM): flat
+//     against his back, parallel, attached at the top only, doubling as
+//     his protective back pad.
 
 // ---------------------------------------------------------------------------
 // Capability + body modes
@@ -52,6 +66,18 @@ export const EVOLVE_COMMAND = 'evolve' as const;
 
 /** Display label for the Stage Two command. */
 export const EVOLVE_COMMAND_LABEL = 'Evolve';
+
+/**
+ * The real-world return command (Flip, Dec 26, 2026): RESET EVO — moto
+ * back to biped, reading the same sequence and gates backwards. Rex
+ * knows this command too; like EVOLVE it is known but NOT executable at
+ * design stage. (The simulation panel keeps its own "Reset simulation"
+ * button label — that is the panel's control, not the command word.)
+ */
+export const RESET_EVO_COMMAND = 'reset evo' as const;
+
+/** Display label for the return command. */
+export const RESET_EVO_COMMAND_LABEL = 'Reset Evo';
 
 export type RexBodyMode = 'biped' | 'moto' | 'transforming';
 
@@ -75,7 +101,7 @@ export const REX_BODY_MODES: Record<RexBodyMode, RexBodyModeInfo> = {
     mode: 'moto',
     label: 'Moto (e-moto dirt bike)',
     description:
-      'The Stage Two form on paper: torso tipped forward as the top frame, pelvis the core, SKERI fork and front wheel at the front, rear wheel behind the pelvis, legs folded along the frame sides, arms as the steering. DESIGN ONLY — never entered.',
+      'The Stage Two form on paper: torso tipped forward as the top frame, pelvis the core, SKERI fork and front wheel at the front, rear wheel behind the pelvis with BOTH folded legs mounted on its axle (two-sided mount, A1), arms as the steering, the seat already in place on his back. DESIGN ONLY — never entered.',
     reachableAtDesignStage: false,
   },
   transforming: {
@@ -178,7 +204,7 @@ export const JOINT_FOLD_MAP: JointFoldGroup[] = [
     servoSummary:
       'Micro pool (KIDIKO MG90S item 174 / Kuman SG90 item 175) + SG90 gimbal (item 159); pan rides the blue Huffy fork steerer (see FORK_FACTS)',
     motoFormPosition:
-      'Head tucks flat against the top of the tipped torso, face (docked phone) protected against the torso, clear of the steering’s full travel.',
+      'Head folds AND rotates 180° on the Huffy neck pivot (A7R, Dec 27, 2026): the phone’s screen faces BACKWARD toward the rider as the dashboard (Rex’s activity, communications, the GPS path); the phone’s rear (main) camera faces FORWARD — the forward vision; its rear flash/torch is the forward auxiliary light (SKERI headlight primary). The folded, rotated head stays inside the body silhouette, clear of the steering’s full travel.',
   },
   {
     id: 'arms',
@@ -187,7 +213,7 @@ export const JOINT_FOLD_MAP: JointFoldGroup[] = [
     servoSummary:
       '45 kg DSC45MG shoulder pitch (item 171) · 35 kg AESTRI shoulder roll (item 172) · 25 kg DS3225 elbows (item 173) · 25 kg class wrist pitch (to buy) · micro pool for wrist rotate + fingers (items 174/175)',
     motoFormPosition:
-      'Folded back and flat along the torso sides; fingers curled to a closed, stowed grip. In moto form the arms ARE the steering — the forearms are the bars the rider holds.',
+      'Folded back and flat along the torso sides; fingers curled to a closed, stowed grip. In moto form the arms ARE the steering — the forearms are the bars the rider holds. The shoulder-pitch servos also drive the deployment connection (A2, Dec 27, 2026): their push-rod linkage couples the Step 1 arm tuck to the Step 5 fork deployment in one motion, and the same connection carries the steering in moto form; pull-pin disconnect fitted.',
   },
   {
     id: 'legs',
@@ -196,7 +222,7 @@ export const JOINT_FOLD_MAP: JointFoldGroup[] = [
     servoSummary:
       '100 kg class hip pitch + knee pitch (to buy, fleet specimen-gated) · 35 kg class hip yaw/roll + ankle pitch (to buy) · 25 kg class ankle roll (to buy)',
     motoFormPosition:
-      'Thighs folded back along the frame sides; shins folded to the peg line; feet flat, clear of the rear wheel and the chain line. The knee fold is the tightest clearance problem in the design (draft §1, flagged for Moon Q2).',
+      'Thighs folded back along the frame sides; shins folded to the peg line; feet flat, clear of the rear wheel and the chain line. At Step 6 BOTH folded legs mount on the rear axle, two-sided, like a real bike’s rear fork (A1, Dec 27, 2026) — no carrier leg, no length compensation. The knee fold is the tightest clearance problem in the design (draft §1, flagged for Moon Q2).',
   },
 ];
 
@@ -278,7 +304,7 @@ export const LOCK_GROUPS: LockGroup[] = [
     id: 'L7',
     label: 'Torso-to-fork mount lock',
     locksWhat:
-      'Fork mounted at the front of the tipped torso — triple clamps/headset against the mount structure at the torso’s head end. The whole front end hangs on this; it is the steering head of the vehicle.',
+      'Fork mounted at the front of the tipped torso — triple clamps/headset against the mount structure at the torso’s head end. The whole front end hangs on this; it is the steering head of the vehicle. A3 (Dec 27, 2026): L7 HOLDS the fork in road position for the ride — the deployment assist (shoulder linkage + belt PTO) never holds torque in its place.',
     loadRole: 'road_load_primary',
     roadLoadPrimary: true,
   },
@@ -286,15 +312,15 @@ export const LOCK_GROUPS: LockGroup[] = [
     id: 'L8',
     label: 'Rear-wheel mount lock',
     locksWhat:
-      'Rear wheel mounted behind the pelvis — rear axle in the mount structure (SKERI frame rear section; swingarm presence UNVERIFIED until the teardown bag counts). Drive tension and road load both pass through it.',
+      'Rear wheel mounted behind the pelvis — rear axle in the mount BOTH folded legs form on it, two-sided, like a real bike’s rear fork (A1, Dec 27, 2026; no carrier leg, no length compensation). The SKERI frame rear section carries the mount (swingarm presence UNVERIFIED until the teardown bag counts). Drive tension and road load both pass through it.',
     loadRole: 'road_load_primary',
     roadLoadPrimary: true,
   },
   {
     id: 'L9',
-    label: 'Seat mount lock',
+    label: 'Seat + torso lock — integrated',
     locksWhat:
-      'SKERI seat (register row 44 remainder) on the torso/pelvis top line, seat rails/brackets against the torso top structure. The rider sits on this.',
+      'The integrated seat/torso lock (A8, Dec 27, 2026): the SKERI seat (register row 44 remainder) is BUILT INTO HIS BACK, and its lock is ONE arrangement with L1/L2 — it engages as the torso tips at Step 4 and is verified at Step 8 (Gate 8). The torso cannot move in moto form. The rider sits on this.',
     loadRole: 'road_load_primary',
     roadLoadPrimary: true,
   },
@@ -308,9 +334,9 @@ export const LOCK_GROUPS: LockGroup[] = [
   },
   {
     id: 'L11',
-    label: 'Head tuck lock',
+    label: 'Head fold + 180° rotation lock',
     locksWhat:
-      'Neck at center and tucked, head/neck bracket against the torso top. Position only; protects the docked phone (the face).',
+      'The head folded AND rotated 180° on the Huffy neck pivot (A7R, Dec 27, 2026), head/neck bracket seated in the rotated position: screen facing BACKWARD toward the rider as the dashboard, the phone’s rear (main) camera facing FORWARD. Position only; the phone rides docked in the head either way.',
     loadRole: 'position_only',
     roadLoadPrimary: false,
   },
@@ -396,7 +422,7 @@ export const TRANSFORMATION_SEQUENCE: TransformationStep[] = [
     step: 1,
     title: 'Stow the hands, fold the arms',
     action:
-      'Fingers curl to the closed stowed grip; wrists align the hands flat; elbows fold; shoulder roll adducts; shoulder pitch brings the arms back along the torso sides.',
+      'Fingers curl to the closed stowed grip; wrists align the hands flat; elbows fold; shoulder roll adducts; shoulder pitch brings the arms back along the torso sides. The shoulder push-rod linkage couples this tuck to Step 5 (A2, Dec 27, 2026): as the arms tuck, the linkage drives the front-panel-parked road fork toward road position in one coupled motion.',
     gate: 'GATE 1: L10 arm locks seated both sides; closed hands confirmed clear of the (future) chain side and wheel spaces by eye.',
     clearance:
       'Through the whole fold travel the closing hands and folding arms stay clear of the chain side and both wheel spaces, and no finger catches a bracket edge; the arm harness runs cross the shoulder and elbow joints on their service loops, never across a lock pinch point.',
@@ -404,12 +430,12 @@ export const TRANSFORMATION_SEQUENCE: TransformationStep[] = [
   },
   {
     step: 2,
-    title: 'Tuck the head',
+    title: 'Fold the head, rotate 180°',
     action:
-      'Neck pan to center; tilt tucks the head flat against the torso top, docked phone face protected against the torso.',
-    gate: 'GATE 2: L11 head lock seated; docked phone face protected against the torso, not exposed.',
+      'Fold the head on the Huffy neck pivot AND rotate it 180° (A7R, Dec 27, 2026): the phone’s screen ends facing BACKWARD toward the rider — his dashboard (Rex’s activity, communications, the GPS path) — and the phone’s rear (main) camera ends facing FORWARD, the forward vision; its rear flash/torch is the forward auxiliary light, and the SKERI headlight stays primary. The head rides inside the body silhouette through the whole move.',
+    gate: 'GATE 2: L11 head lock seated in the folded, rotated position; screen readable by the rider as the dashboard; rear camera’s forward view unobstructed; head inside the body silhouette.',
     clearance:
-      'The head’s tuck travel clears the torso top and the seat line behind it; the docked phone and the camera domes strike nothing on the way down, and the neck wiring crosses the tuck joint on its service loop — not pinched at the fold, not stretched at the stop.',
+      'The fold-and-rotate travel: the head’s 180° rotation arc clears the torso shell, the neck hardware, and every harness run through the whole sweep — nothing rubs the phone, nothing snags the dock, and the rotated head still parks inside the body silhouette, clear of the seat line and the folded arms; the neck wiring crosses the joint on its service loop — not pinched at the fold, not stretched at the stop.',
     gateLockIds: ['L11'],
   },
   {
@@ -426,26 +452,27 @@ export const TRANSFORMATION_SEQUENCE: TransformationStep[] = [
     step: 4,
     title: 'Tip the torso',
     action:
-      'Spine pitch folds the torso forward to the horizontal top-frame position; waist yaw holds neutral throughout.',
+      'Spine pitch folds the torso forward to the horizontal top-frame position; waist yaw holds neutral throughout. As the torso tips, the integrated seat/torso lock (L9 with L1/L2, A8, Dec 27, 2026) engages — the seat is built into his back and tips with it; the engagement is verified at Step 8.',
     gate: 'GATE 4: L1 spine lock + L2 waist lock seated and pulled on — these carry the rider; the seat line is set and does not move when loaded by hand.',
     clearance:
-      'The torso’s forward swing clears the deployed pillars, the folded legs, and the front-panel-parked road fork; nothing rides on the torso’s swing path, and the harness crossing the spine joint travels on its service loop — slack through the whole tip, never taut, never pinched at the lock.',
+      'The torso’s forward swing clears the deployed pillars, the folded legs, and the front-panel-parked road fork; nothing rides on the torso’s swing path, and the harness crossing the spine joint travels on its service loop — slack through the whole tip, never taut, never pinched at the lock. The seat on his back rides the tip flat against the back, top-attached, and its lock engagement clears the pelvis line and the folded legs.',
     gateLockIds: ['L1', 'L2'],
   },
   {
     step: 5,
     title: 'Deploy the front end',
     action:
-      'Fork (+ front wheel) mounts at the front of the tipped torso as one whole unit (the SKERI fork stays whole — see FORK_FACTS).',
+      'Deploy the front end (A2/A3, Dec 27, 2026): the shoulder-servo push-rod linkage — coupled to the Step 1 arm tuck — pushes the front-panel-parked SKERI road fork off the front panel into road position, one coupled motion; the center-motor belt PTO (item 22, A3/A4) assists the push. The fork mounts as one whole unit (the SKERI fork stays whole — see FORK_FACTS); the pull-pin disconnect is the linkage’s break point, and the same linkage connection carries the steering in moto form.',
     gate: 'GATE 5: L7 fork mount lock seated; steering swings through its full travel with nothing fouling it — head, arms, torso all clear through the swing.',
     clearance:
-      'The front end mounts and the steering swings its full travel with the tucked head, the bar-position forearms, and the torso all clear through the swing; the front leg and wheel clear the item 86 crank set, and no harness run crosses the fork mount where the lock could pinch it.',
+      'The front end mounts and the steering swings its full travel with the folded, rotated head, the bar-position forearms, and the torso all clear through the swing; the front leg and wheel clear the item 86 crank set, and no harness run crosses the fork mount where the lock could pinch it. The push-rod linkage’s own travel and the belt assist run clear the same sweep, and the shoulders can finish the deployment alone if the assist is disconnected.',
     gateLockIds: ['L7'],
   },
   {
     step: 6,
     title: 'Mount the rear wheel',
-    action: 'Rear wheel into the rear mount behind the pelvis.',
+    action:
+      'Rear wheel into the rear mount behind the pelvis — and BOTH folded legs mount on the rear axle, two-sided, like a real bike’s rear fork (A1, Dec 27, 2026): no carrier leg, no length compensation; the mount itself sits the chassis level.',
     gate: 'GATE 6: L8 rear mount lock seated; wheel spins true by hand, no rub against folded legs or structure through a full rotation.',
     clearance:
       'The rear wheel’s whole rotation stays clear of the folded legs and the frame structure — no rub at any point of the turn, in the mount travel or seated — and the chain-side space stays empty for the drive fitment that follows.',
@@ -455,7 +482,7 @@ export const TRANSFORMATION_SEQUENCE: TransformationStep[] = [
     step: 7,
     title: 'Fit the drive',
     action:
-      'Pulley onto the motor shaft (swap or dual-fitment per bench decision); chain on; tensioner set.',
+      'Fit the drive (A5, Dec 27, 2026): pulley onto the motor shaft (swap or dual-fitment per bench decision); the chain runs FULLY INTERNAL — center motor forward to the pedal crank, then back to the rear wheel — enclosed in the body with the internal guides (needs B6) and the tensioner (B4) inside; nothing of the chain run is exposed. Item 22’s pulley fitment serves the deployment ASSIST (A4), not the main drive.',
     gate: 'GATE 7: L13 pulley fitment locked; chain line straight by eye along both runs; rear wheel turned by hand through several rotations — chain tracks, no climbing, no strike against the folded leg/ankle/hand on the chain side.',
     clearance:
       'The chain’s whole run — both spans, the tensioner’s travel, and several full wheel rotations — stays clear of the folded leg, ankle, and hand on the chain side, and no wire, lead, or harness run enters the chain’s space: a chafed wire on a moving chain line is a fire path, not a nuisance.',
@@ -464,10 +491,11 @@ export const TRANSFORMATION_SEQUENCE: TransformationStep[] = [
   {
     step: 8,
     title: 'Seat up',
-    action: 'SKERI seat onto the torso/pelvis top line.',
+    action:
+      'Seat up (A8, Dec 27, 2026): the SKERI seat is already in place — BUILT INTO HIS BACK, where it rode flat through the whole run; this step seats and verifies the integrated seat/torso lock (L9 with L1/L2, engaged at Step 4) and proves the seat under load. Nothing is fetched or carried to the top line.',
     gate: 'GATE 8: L9 seat lock seated; seat takes a full rider-weight press by hand without movement.',
     clearance:
-      'Flip’s seat constraint (Dec 26, 2026): the seat’s whole travel path onto the torso/pelvis top line clears — the seat comes out and settles with no rubbing and no tearing anywhere, in motion or seated. Its rails clear the tucked head and every harness run on the top line, and nothing sits in the seat’s path that a ride could chafe through.',
+      'Flip’s seat constraint (Dec 26, 2026) as adopted (A8): the integrated lock’s whole travel path — its engagement at the Step 4 torso tip and the verification here — clears the folded, rotated head and every harness run; the seat sits with no rubbing and no tearing anywhere, in motion or seated, and its line clears the folded arms.',
     gateLockIds: ['L9'],
   },
   {
@@ -483,12 +511,18 @@ export const TRANSFORMATION_SEQUENCE: TransformationStep[] = [
 ];
 
 /**
- * Open question carried honestly (draft §5): whether Rex's own joints
- * perform the Step 5–7 mounts, or the fork, wheels, and chain are fitted
- * by hand (Flip's hands) at transformation time, is NOT settled in any
- * file. Moon's Q1 in the reconciliation.
+ * The deployment agent — Moon's Q1 in the reconciliation, CLOSED by
+ * Flip's adoption ruling, Dec 27, 2026 (~6:55 PM): the shoulder-servo
+ * push-rod linkage performs the Step 5–7 deployment (A2), assisted by
+ * the center-motor belt PTO on item 22 (A3/A4). The linkage is coupled
+ * to the Step 1 arm tuck and pushes the front-panel-parked fork into
+ * road position in one motion; the same connection carries the
+ * steering in moto form; a pull-pin disconnect is fitted; the
+ * shoulders can finish the deployment alone; and lock L7 HOLDS the
+ * fork in road position — the motor never holds torque for a ride.
  */
-export const DEPLOYMENT_AGENT_STATUS = 'unknown' as const;
+export const DEPLOYMENT_AGENT_STATUS =
+  'ADOPTED (Flip, Dec 27, 2026): shoulder-servo push-rod linkage (A2), assisted by the center-motor belt PTO on item 22 (A3/A4); pull-pin disconnect; shoulders can finish alone; L7 holds the fork.' as const;
 
 // ---------------------------------------------------------------------------
 // Clearance — the WHOLE transformation, every step (Flip, Dec 26, 2026)
@@ -531,15 +565,15 @@ export const SKERI_SEAT = {
   status: 'On hand.',
   /** Present in the biped form too — a named part in BOTH forms. */
   bipedForm:
-    'A named part in BOTH forms (Flip, Dec 26, 2026): in this form it is carried on the unit, deploying onto the torso/pelvis top line at Step 8 of the sequence.',
+    'A named part in BOTH forms (Flip, Dec 26, 2026), as adopted (A8, Dec 27, 2026): BUILT INTO HIS BACK — in this form it lies FLAT against his back, running PARALLEL with it, attached at the TOP only, flattening itself against the back like a panel; there it doubles as his PROTECTIVE BACK PAD, padding over the back shell that takes knocks and backward falls.',
   /** Flip's riding seat in the moto form. */
   motoForm:
-    'Deployed at Step 8 (Seat up, lock L9) on the torso/pelvis top line — Flip’s riding seat: it has to give him a comfortable place to ride (Flip, Dec 26, 2026).',
+    'Already in place — the seat built into his back IS the riding seat: at Step 8 the integrated seat/torso lock (L9 with L1/L2, engaged at Step 4) is verified under load, and the torso cannot move in moto form. Flip’s riding seat: it has to give him a comfortable place to ride (Flip, Dec 26, 2026).',
   /** No seat dimension exists in any file. Nothing is invented here. */
   dimensions:
     'UNKNOWN — no seat dimension (width, length, rail spacing) is recorded in any file; measured off the seat itself at the bench.',
   clearance:
-    'The seat’s whole deployment path clears — no rubbing, no tearing, in motion or seated (Step 8’s clearance check).',
+    'Governed by Flip’s constraint (Dec 26, 2026) as adopted (A8): the seat settles and rides with no rubbing, no tearing, in motion or seated — its lock engagement travel clears the folded, rotated head, the folded arms’ line, and every harness run; in biped form the flat carry keeps the seat inside the back line, clear of the arm swing (Step 8’s clearance check).',
 } as const;
 
 export const SKERI_FAIRINGS = {
@@ -591,11 +625,11 @@ export const LOAD_FIGURES: LoadFigures = {
     high: 58,
     midpoint: 54,
     status:
-      'Computed estimate, PENDING FLIP’S RULING — the bench scale (register item 50) proves the real number section by section at build.',
+      'Computed estimate — RULED by Flip, Dec 27, 2026 (~6:26 PM): ACCEPTED as the design figure; up to 65 lb still manageable (his ruling — the SKERI at ~100 lb was carried up and down stairs). The bench scale (register item 50) proves the physical number section by section at build.',
   },
   combinedWorstCaseLb: { low: 195, high: 205 },
   marginLb: 60,
-  note: 'The 265 lb rating is rider + cargo on top of the bike’s own 106 lb weight, so the true margin on the fork and wheels is larger than 60 lb. Rex’s own structure is governed separately by the 250-lb frame standard.',
+  note: 'The 265 lb rating is rider + cargo on top of the bike’s own 106 lb weight, so the true margin on the fork and wheels is larger than 60 lb. Rex’s own structure is governed separately by the 250-lb frame standard. At the approved 65 lb maximum the combined load is 210 lb (rider 145 + Rex 65) — ~55 lb of margin under the rating.',
 };
 
 export interface LoadCheckResult {
@@ -633,7 +667,7 @@ export const RIDER_LOAD_PATH =
 
 export const CHAIN_LINE = {
   layout:
-    'The de-laced hub motor (register item 2) sits low at the back of the pelvis. In moto form its shaft carries the drive pulley/sprocket; the chain runs back to a rear sprocket on the rear wheel hub; a tensioner takes the slack. The motor never leaves the pelvis.',
+    'FULLY INTERNAL (A5, Dec 27, 2026): the center motor (register item 2 — the SKERI’s own center motor, chain drive; drivetrain correction, Dec 27, 2026) sits low in the pelvis and drives FORWARD to the pedal crank (item 86 crank set, pedals forward of the seat); the chain then runs BACK to the bike’s own rear sprocket on the rear wheel. The whole run is enclosed in the body — nothing exposed — with internal guides (needs B6) and the tensioner (B4) inside. The rear wheel carries only the brake rotor and the chain sprocket — no motor in it. The motor never leaves the pelvis.',
   /** Nothing in the files fixes which side the chain runs on. */
   chainSide: 'set_at_build' as const,
   formula:
@@ -641,13 +675,13 @@ export const CHAIN_LINE = {
   ratioFormula:
     'R = N ÷ n. Wheel speed = motor shaft speed ÷ R. Road speed = wheel speed × rear-tire circumference. No speed or range figure is stated or implied — the motor’s shaft speed at 48V under load exists in no file.',
   unknowns: [
-    'Chain pitch class rated for a 2000W continuous / 3200W peak drive — UNKNOWN until chosen at the bench (needs list B1). No chain is on hand: the SKERI is hub-drive and never had one; item 86’s bicycle chain is a geometry reference only, never a part.',
-    'Rear sprocket + hub mounting — NOT on hand (needs list B2); the hub was built to carry a motor, not a sprocket, so the adapter is designed from measured flange dimensions.',
-    'Motor-shaft pulley/drive sprocket — NOT on hand (needs list B3). Item 22’s pulley set is rescue tackle and is explicitly NOT this part.',
+    'Chain pitch class rated for a 2000W continuous / 3200W peak drive — UNKNOWN until chosen at the bench (needs list B1); pitch must match the sprockets it runs on. Chain stock is worked in Flip’s order (A6, Dec 27, 2026): the SKERI’s own chain first (teardown stock, count owed), the Huffy (blue bike) chain next, the MX chain only if needed; the field bike and the MX stay intact.',
+    'Rear sprocket: the bike’s own chain sprocket is ON the rear wheel (drivetrain correction, Dec 27, 2026) and is the first candidate; needs list B2 stands only if the ratio work (C5) calls for a different tooth count.',
+    'Motor-shaft pulley/drive sprocket — NOT on hand (needs list B3). Item 22’s pulley set serves the deployment ASSIST (A4) and stands as the rescue-pull/hoisting tackle — a dual allocation settled at build (second set or dual fitment); it is explicitly NOT the main drive’s motor-shaft sprocket.',
     'Motor shaft diameter and end form (thread/flats/keyway) — UNKNOWN, measured off item 2 itself.',
     'Pulley ↔ winch-drum fitment: shaft-end swap or dual-fitment — SET AT BUILD (needs list C3).',
     'Center distance C — set by the rear mount’s position behind the pelvis, SET AT BUILD (needs list C4).',
-    'Chain tensioner type (idler vs. spring-arm) and mounting point — SET AT BUILD (needs list B4).',
+    'Chain tensioner type (idler vs. spring-arm) and mounting point — SET AT BUILD (needs list B4); under A5 it is an INTERNAL fitment, inside the enclosed run with the internal guides (B6).',
   ],
 } as const;
 
@@ -682,7 +716,7 @@ export const STREET_KIT: StreetKitItem[] = [
     id: 'skeri-lights',
     label: 'SKERI headlight + taillight',
     registerRef: 'Teardown census — headlight + taillight (the bike’s own) + brackets, SPARES/STORE. Item 178 (3-wire bike lamp, voltage unread) held in reserve.',
-    role: 'The bike’s own light set rides again in moto form.',
+    role: 'The bike’s own light set rides again in moto form. The SKERI headlight stays the PRIMARY headlight in moto form (A7R, Dec 27, 2026); the docked phone’s rear flash/torch is only the forward auxiliary light.',
     status: 'On hand. Taillight PROVEN LIT Dec 26, 2026 (Flip’s photo of the long red LED bar, powered on and glowing).',
   },
   {
@@ -735,7 +769,7 @@ export const VOLTAGE_DOMAINS: VoltageDomain[] = [
     volts: 48,
     label: '48V drive domain (SKERI)',
     members:
-      'Item 1 pack (48V 21Ah) → item 3 controller (48V 70A) → item 2 hub motor (2000W, peak 3200W), with item 4 throttle and brake cutoffs on the factory loom. Closed: nothing outside the factory set draws from it or feeds into it, except the one conversion feed below.',
+      'Item 1 pack (48V 21Ah) → item 3 controller (48V 70A) → item 2 center motor (2000W, peak 3200W), with item 4 throttle and brake cutoffs on the factory loom. Closed: nothing outside the factory set draws from it or feeds into it, except the one conversion feed below.',
   },
   {
     id: 'secondary-12v',
@@ -778,7 +812,7 @@ export const FORK_FACTS = {
   roadFork: {
     label: 'Road fork = the SKERI fork, kept whole',
     facts:
-      'The SKERI fork stays whole for the road — it is the moto form’s front end (Step 5 mounts it as one unit). Flip’s direction (Dec 26, 2026, 12:18 PM ET): on the blueprints it must NOT read as an extra part hanging off his body/core — it must look integrated, like it belongs to him. The how is delegated to the Luna + Moon design reconciliation.',
+      'The SKERI fork stays whole for the road — it is the moto form’s front end (Step 5 mounts it as one unit). Flip’s direction (Dec 26, 2026, 12:18 PM ET): on the blueprints it must NOT read as an extra part hanging off his body/core — it must look integrated, like it belongs to him. The how is delegated to the Luna + Moon design reconciliation. Park + deployment (A2, Dec 27, 2026): in biped form the fork parks on the FRONT PANEL; the shoulder push-rod linkage pushes it off the panel into road position at Step 5.',
     state:
       'Intact per the Dec 25 teardown record (fork and wheel hubs/bearings deliberately not taken apart). Register note: the teardown census treats the fork as dissection yield and row 44 does not name it — its intact survival rests on the teardown record (needs list A5†).',
   },
@@ -799,10 +833,10 @@ export const WHEEL_RULES = {
   placement:
     'BIG wheel (14 in) FRONT, SMALL wheel (12 in) BACK — dirt-bike layout, the SKERI EDB00’s own native arrangement (14″/12″ fat tires per the corroborated spec block). Fixed at drawing time, every time.',
   legRule:
-    'In moto form the legs carry the wheels: the UPPER portion of both legs stays the same; the BOTTOM portion of one leg makes up the wheel-size difference, so the chassis sits level. Short lower leg portion = front leg (14 in wheel); long lower portion = rear leg (12 in wheel).',
-  compensationIn: '~1 (DERIVED: radii 7 in vs 6 in; the bench figure uses the MEASURED overall tire diameters — half their difference — not nominal sidewall numbers)',
+    'In moto form BOTH folded legs mount on the rear axle, two-sided, like a real bike’s rear fork (A1, Dec 27, 2026). The front leg ties in at the front tire. There is no carrier leg and no leg-length difference: the two-sided rear-axle mount sits the chassis level by itself.',
+  compensationIn: 'REMOVED (A1, Dec 27, 2026): the earlier ~1 in one-leg compensation is gone — superseded wherever it appears in the older record.',
   compensationLocation:
-    'The extra ~1 in lives in the wheel-carrier section BELOW the ankle/foot line of the rear leg, not in the shin — otherwise the biped stance would inherit the tilt (Luna’s reconciliation check, Dec 26, 2026; Moon to confirm from her diagram where the inch lives).',
+    'None — no compensation anywhere in the leg line (A1).',
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -816,4 +850,5 @@ export const STAGE_TWO_STANDING_NOTES: string[] = [
   'No speed, range, or performance figure for the moto form is stated or implied anywhere in this model — the figures do not exist in the source files.',
   'Joint-center segment lengths are SET AT BUILD; every fold clearance that depends on one is provisional until the bench fixes it (blueprint package, Dec 26, 2026).',
   'Clearance rule (Flip, Dec 26, 2026): the whole transformation is checked for clearance at every step and on the reverse run — nothing stuck, broken, ripped, or burned; a pinched or chafed wire is a fire path. The SKERI seat is a named part in both forms, and the SKERI fairings go back onto the unit — worn on the completed moto form as the dressed look and as body protection.',
+  'Dec 27, 2026 adoptions conformed (Flip’s ruling, ~6:55 PM): A1 both folded legs on the rear axle (compensation removed) · A2 shoulder push-rod linkage = deployment agent, Steps 5–7 · A3 center-motor belt PTO assist (L7 holds; the motor never holds torque) · A4 item 22 belt medium · A5 chain fully internal (motor → pedal crank → rear wheel) · A6 chain stock order (SKERI → Huffy → MX) · A7R head folds AND rotates 180° (screen = rider dashboard; rear camera forward; flash = auxiliary light; SKERI headlight primary) · A8 seat built into his back, flat/top-attached, doubling as his protective back pad, with the integrated seat/torso lock (L9 with L1/L2, engages Step 4, verified Step 8). Plus the same-day SKERI drivetrain correction: item 2 is the CENTER motor, chain drive; the rear wheel carries brake rotor + chain sprocket only. Where an older line in the record disagrees, the adoptions govern.',
 ];
