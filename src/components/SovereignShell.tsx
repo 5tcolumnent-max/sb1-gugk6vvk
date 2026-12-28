@@ -840,7 +840,7 @@ export default function SovereignShell() {
               4:11
         </button>
         <LunaHubButton onOpen={() => setLunaHubOpen(true)} />
-        <RexNotifyToggle />
+        <RexNotifyToggle compact />
           </div>
         </header>
 
@@ -900,7 +900,7 @@ export default function SovereignShell() {
           <MicPermissionButton />
           <TalkToLunaButton onOpen={() => { setLunaHubQuickTalk(true); setLunaHubOpen(true); }} />
           <LunaHubButton onOpen={() => setLunaHubOpen(true)} />
-          <RexNotifyToggle />
+          <RexNotifyToggle compact />
               </div>
               <Dashboard onOpenLunaHub={() => setLunaHubOpen(true)} />
             </div>
