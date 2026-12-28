@@ -113,7 +113,7 @@ const SPEAKER_AVATAR_ALT: Record<string, string> = {
 // Rex is shaped to sound like a young boy, about eight years old (higher
 // pitch, a touch quicker). Flip's own lines are never spoken — they are his.
 const VOICE_PROFILES: Record<string, { pitch: number; rate: number }> = {
-  Rex: { pitch: 1.7, rate: 1.05 },
+  Rex: { pitch: 1.3, rate: 1.05 },
   Luna: { pitch: 1.1, rate: 1.0 },
   Moon: { pitch: 1.2, rate: 1.0 },
   Gemini: { pitch: 1.0, rate: 1.05 },
