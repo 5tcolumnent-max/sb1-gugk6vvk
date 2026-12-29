@@ -10,9 +10,9 @@ import type {
   RegistrationResponseJSON,
 } from 'npm:@simplewebauthn/server@11.0.0';
 
-const RP_ID = 'ratwaig.netlify.app';
+const RP_ID = '5tcolumnent-max.github.io';
 const RP_NAME = 'Kingdom Guardian';
-const ORIGIN = 'https://ratwaig.netlify.app';
+const ORIGIN = 'https://5tcolumnent-max.github.io';
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 const VERIFICATION_TTL_MS = 15 * 60 * 1000;
 

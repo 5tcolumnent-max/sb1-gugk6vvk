@@ -1,4 +1,4 @@
-# Sign-in setup — Rex (ratwaig.netlify.app)
+# Sign-in setup — Rex (5tcolumnent-max.github.io/sb1-gugk6vvk)
 
 Setup guide for the sign-in upgrade: Google sign-in choices on the login page (Stage A), the Google provider enablement only Flip can do (Stage B), and the fingerprint second factor (Stage C).
 
@@ -56,7 +56,7 @@ Step 7: Confirm the provider now shows as enabled.
 
 ### Part 3 — Try it
 
-Step 1: Open https://ratwaig.netlify.app/ in a browser.
+Step 1: Open https://5tcolumnent-max.github.io/sb1-gugk6vvk/ in a browser.
 
 Step 2: On the login page, click Continue with Google.
 
@@ -68,7 +68,7 @@ Step 4: The site signs in. If a fingerprint is enrolled, it asks for it (Stage C
 
 Enrollment is done by Flip himself, on his own phone, after the build is live. No one else can register his fingerprint.
 
-Step 1: On his phone, open https://ratwaig.netlify.app/ and sign in (Google or email/password).
+Step 1: On his phone, open https://5tcolumnent-max.github.io/sb1-gugk6vvk/ and sign in (Google or email/password).
 
 Step 2: After sign-in, the app shows a fingerprint setup screen. Tap the button to set up the fingerprint.
 
@@ -84,4 +84,4 @@ If he is locked out entirely, a project admin can remove the row for his user fr
 
 ## Verification (after Stage B is done)
 
-Fresh visit to https://ratwaig.netlify.app/ shows the login page with both "Continue with Google" and the email/password form. Email/password sign-in still works exactly as before. Google sign-in works after Stage B is completed. The fingerprint prompt appears after the first sign-in once a passkey is enrolled.
+Fresh visit to https://5tcolumnent-max.github.io/sb1-gugk6vvk/ shows the login page with both "Continue with Google" and the email/password form. Email/password sign-in still works exactly as before. Google sign-in works after Stage B is completed. The fingerprint prompt appears after the first sign-in once a passkey is enrolled.

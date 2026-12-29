@@ -641,7 +641,7 @@ function MicPermissionButton() {
                 <li>Tap <span className="font-bold text-white">Microphone</span> and choose <span className="font-bold text-white">Allow</span>.</li>
                 <li>Come back here — this button turns green on its own.</li>
               </ol>
-              <p className="text-[11px] text-slate-400 mb-3">That setting is for this site: <span className="font-mono text-slate-200">ratwaig.netlify.app</span></p>
+              <p className="text-[11px] text-slate-400 mb-3">That setting is for this site: <span className="font-mono text-slate-200">{window.location.host}</span></p>
             </>
           )}
           {permState === 'unknown' && (
