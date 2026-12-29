@@ -25,7 +25,7 @@
 /* Resolve an app URL against this worker's scope. Push payloads
  * carry root-relative URLs (`/?action=open-hub...`) written when the
  * app lived at a domain root; resolving them against the scope
- * keeps the same file correct at a root (Netlify) and under a
+ * keeps the same file correct at a domain root and under a
  * subpath (GitHub Pages) with no payload change needed. */
 function resolveAppUrl(url) {
   if (!url) return self.registration.scope + '?action=open-hub';
