@@ -11,7 +11,7 @@ export default function GoogleSignInButton() {
         try {
                 const { error } = await supabase.auth.signInWithOAuth({
                           provider: 'google',
-                          options: { redirectTo: window.location.origin },
+                          options: { redirectTo: window.location.origin + import.meta.env.BASE_URL },
                 });
                 if (error) throw error;
         } catch (err) {
