@@ -796,6 +796,10 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   const openFaceFull = () => { setFaceFull(true); };
   const closeFaceFull = () => {
     setFaceFull(false);
+    // The gallery panel lives inside the face view now (see its
+    // render below): leaving the face closes the gallery with it,
+    // so it never reappears unasked on the next face open.
+    setGalleryOpen(false);
     try {
       if (typeof document !== 'undefined' && document.fullscreenElement) {
         void document.exitFullscreen().catch(() => { /* already out */ });
@@ -1119,15 +1123,24 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
               eyeToggleRef={eyeToggleRef}
             />
           </div>
+          {/* Rex's gallery & files panel (app batch, Dec 29, 2026;
+              placement fixed the same day): what the face-card
+              menu's lines open. It renders INSIDE this face
+              overlay, as its last child — never as a sibling
+              outside it. The overlay is the element sent to the
+              Fullscreen API (see the faceFull effect above), and
+              a fullscreen element owns the browser's top layer:
+              only it and its descendants are presented, so a
+              panel mounted outside it is invisible at any
+              z-index while the face is full screen (the shipped
+              bug: the lines mounted the panel and Flip saw
+              nothing). Inside, the panel's own overlay (z-[90])
+              paints above the header and the telemetry, and
+              Flip closes it back to the face exactly as it was. */}
+          {galleryOpen && (
+            <RexGalleryPanel onClose={() => setGalleryOpen(false)} />
+          )}
         </div>
-      )}
-      {/* Rex's gallery & files panel (app batch, Dec 29, 2026):
-          what the face-card menu's lines open. Rendered above
-          the face view (its own overlay, z-[90]) so Flip can
-          open it from Rex's face and close it back to the face
-          exactly as it was. */}
-      {galleryOpen && (
-        <RexGalleryPanel onClose={() => setGalleryOpen(false)} />
       )}
     </div>
   );
