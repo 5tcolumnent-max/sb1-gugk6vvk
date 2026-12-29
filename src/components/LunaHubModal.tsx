@@ -8,6 +8,9 @@ import {
 } from '../lib/hubVoiceRelay';
 import RexFace from './RexFace';
 import RexTelemetry from './RexTelemetry';
+import RexDropBar from './RexDropBar';
+import RexFaceMenu from './RexFaceMenu';
+import RexGalleryPanel from './RexGalleryPanel';
 import { OpenMicYield } from '../lib/openMicYield';
 import { awaitingRexReply, rexFaceState } from '../lib/rexFace';
 import { REX_FACE_COLORS } from '../lib/rexFace';
@@ -273,6 +276,21 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   // the mic, and the conversation are untouched by it.
   const [faceFull, setFaceFull] = useState(false);
   const faceFullRef = useRef<HTMLDivElement>(null);
+  // ── App batch (Dec 29, 2026): the face-card menu's wiring ────
+  // Flip's design (Dec 28, 2026, 11:25 PM): on Rex's face card,
+  // the dots open his microphone and his camera, and the lines
+  // open his files and media gallery. The menu itself
+  // (RexFaceMenu) owns nothing: the mic side reads this panel's
+  // own openMic state and calls toggleOpenMic, exactly like the
+  // header, group view, and face emblem. The camera side reads
+  // eyeOpen — a mirror RexTelemetry keeps current through its
+  // onEyeChange callback — and calls the toggle RexTelemetry
+  // registered in eyeToggleRef, the exact handler its own
+  // EYE OPEN button calls. galleryOpen opens the gallery/files
+  // panel (RexGalleryPanel) over the face view.
+  const [eyeOpen, setEyeOpen] = useState(false);
+  const eyeToggleRef = useRef<(() => void) | null>(null);
+  const [galleryOpen, setGalleryOpen] = useState(false);
   const [messages, setMessages] = useState<HubMessage[]>([]);
   const [listening, setListening] = useState(false);
   const recognitionRef = useRef<any>(null);
@@ -976,6 +994,12 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
           <div className="mb-4 cursor-pointer rounded-xl bg-slate-800/70 border border-orange-500/30 px-3.5 py-2.5" onClick={openFaceFull} role="button" aria-label="Expand Rex's face to full screen" title="Tap to see Rex's face full screen">
             <RexFace state={rexState} />
           </div>
+          {/* Rex's drop bar (app batch, Dec 29, 2026): the text
+              input bar on Rex's side of the Hub, right under his
+              face — Flip drops emails and notes straight into
+              Rex's bank. It writes hub:Bank bridge notes; the
+              listener's bank intake stores them as his knowledge. */}
+          <RexDropBar />
           <p className="text-sm text-slate-400 mb-4">Everybody reads. Nobody rewrites another&apos;s notes.</p>
           {expanded ? (
 <div className="space-y-4">
@@ -1063,7 +1087,20 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
           aria-modal="true"
           aria-label="Rex's face — full screen"
         >
-          <div className="flex flex-none items-center justify-end px-4 py-3">
+          <div className="flex flex-none items-center justify-between px-4 py-3">
+            {/* The face-card menu (app batch, Dec 29, 2026 —
+                Flip's design: dots for the microphone and the
+                camera, lines for his files and media gallery).
+                It sits in the header row, above the face: clear
+                of the centered face, the camera inset, and the
+                PiP swap, none of which move. */}
+            <RexFaceMenu
+              micOpen={openMic}
+              onToggleMic={toggleOpenMic}
+              eyeOpen={eyeOpen}
+              onToggleEye={() => eyeToggleRef.current?.()}
+              onOpenGallery={() => setGalleryOpen(true)}
+            />
             <button onClick={closeFaceFull} aria-label="Close full-screen face" title="Back to the Hub" className="p-2 rounded-full text-slate-300 hover:text-white hover:bg-slate-800 transition-colors">
               <X className="w-6 h-6" />
             </button>
@@ -1078,9 +1115,19 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
             <RexTelemetry
               faceMain={<RexFace state={rexState} large micOpen={openMic} onToggleMic={toggleOpenMic} onPress={closeFaceFull} />}
               faceInset={<RexFace state={rexState} size={64} />}
+              onEyeChange={setEyeOpen}
+              eyeToggleRef={eyeToggleRef}
             />
           </div>
         </div>
+      )}
+      {/* Rex's gallery & files panel (app batch, Dec 29, 2026):
+          what the face-card menu's lines open. Rendered above
+          the face view (its own overlay, z-[90]) so Flip can
+          open it from Rex's face and close it back to the face
+          exactly as it was. */}
+      {galleryOpen && (
+        <RexGalleryPanel onClose={() => setGalleryOpen(false)} />
       )}
     </div>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { Video, VideoOff } from 'lucide-react';
 
 // ── Rex telemetry — Rex's eye (Dec 28, 2026) ─────────────────────────
@@ -35,11 +35,23 @@ import { Video, VideoOff } from 'lucide-react';
 export default function RexTelemetry({
   faceMain,
   faceInset,
+  onEyeChange,
+  eyeToggleRef,
 }: {
   /** Rex's face, main size (the expanded face, emblem included). */
   faceMain: ReactNode;
   /** Rex's face, small — the corner inset while the camera is main. */
   faceInset: ReactNode;
+  /** App batch (Dec 29, 2026), optional: called with the eye's
+   *  live state whenever it changes, so the face-card menu's
+   *  dots can show EYE OPEN / EYE CLOSED as it truly is. The
+   *  eye's state still lives here and nowhere else. */
+  onEyeChange?: (open: boolean) => void;
+  /** App batch (Dec 29, 2026), optional: this component registers
+   *  its own `toggle` here, so the face-card menu's camera row
+   *  calls the exact same handler as the EYE OPEN button below
+   *  — a second road to the one switch, never a second switch. */
+  eyeToggleRef?: MutableRefObject<(() => void) | null>;
 }) {
   // The eye starts OFF every time this view opens (see header).
   const [on, setOn] = useState(false);
@@ -105,6 +117,20 @@ export default function RexTelemetry({
   };
 
   const toggle = () => { if (on) turnOff(); else void turnOn(); };
+
+  // App batch (Dec 29, 2026): surface the one switch to the
+  // face-card menu — register the toggle and report the state.
+  // Both are inert when the Hub does not pass the props, and
+  // neither changes anything about the eye itself: it still
+  // starts OFF, still starts only on a tap (the menu's camera
+  // row is a tap on this same toggle), and still stops on off
+  // and on unmount.
+  useEffect(() => {
+    if (eyeToggleRef) eyeToggleRef.current = toggle;
+  });
+  useEffect(() => {
+    onEyeChange?.(on);
+  }, [on, onEyeChange]);
 
   // Attach the live stream to the <video> element whenever it mounts
   // or the layout swaps (one persistent element — only its frame
