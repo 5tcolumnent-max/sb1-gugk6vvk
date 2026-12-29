@@ -11,6 +11,7 @@ import RexTelemetry from './RexTelemetry';
 import RexDropBar from './RexDropBar';
 import RexFaceMenu from './RexFaceMenu';
 import RexGalleryPanel from './RexGalleryPanel';
+import RexMediaInset from './RexMediaInset';
 import { OpenMicYield } from '../lib/openMicYield';
 import { awaitingRexReply, rexFaceState } from '../lib/rexFace';
 import { REX_FACE_COLORS } from '../lib/rexFace';
@@ -25,13 +26,49 @@ const LUNA_LANES = [
   { name: 'Nori', detail: 'Grok-side — words relayed through Luna.', initial: 'N', badge: 'bg-teal-700 text-teal-100 border-teal-300/60', icon: null, active: false },
 ];
 
-const LANE_AVATARS: Record<string, { src: string; position: string }> = {
-  Flip: { src: '/assets/flip-profile.jpg', position: '50% 20%' },
-  Rex: { src: '/assets/rex-paw.svg', position: '50% 50%' },
-  Linda: { src: '/assets/luna-team-banner.webp', position: '7% 50%' },
-  Moon: { src: '/assets/luna-team-banner.webp', position: '31% 50%' },
-  Luna: { src: '/assets/luna-team-banner.webp', position: '65% 50%' },
-  Gemini: { src: '/assets/luna-team-banner.webp', position: '97% 50%' },
+// Public-asset URLs are built from the app's base path, never
+// hardcoded to the domain root (face-card fix batch, Dec 29, 2026).
+// The app is served from the /sb1-gugk6vvk/ subpath on GitHub
+// Pages; a root-absolute assets URL misses the subpath and
+// 404s — which is why the Crescent Crew banner (and the lane
+// avatars cropped from it) rendered as a broken image / blank
+// slot in the Hub while the same files sat in the repo all along.
+// import.meta.env.BASE_URL is the --base value baked in at build
+// time ('/sb1-gugk6vvk/' for the Pages build, '/' for a root
+// build), so these URLs are correct on either host.
+const assetUrl = (path: string) => `${import.meta.env.BASE_URL}${path}`;
+
+// One-shot fallback for the same files (face-card fix batch,
+// Dec 29, 2026): the banner and Flip's photo are binary files,
+// and every push route available to Luna carries text only —
+// so the built copies cannot be landed at the served root from
+// her side (verified Dec 29: the served assets return 404 while
+// rex-paw.svg, a text file, is there). The very same binaries
+// DO live in this repo's public/ tree, served by GitHub's raw
+// CDN — the route the Dec 28 build used. So: if the subpath URL
+// ever fails, the img swaps ONCE to the raw copy of the same
+// file; if that fails too, it hides, exactly as before. When the
+// binaries land at the served root (a full deploy from Flip's
+// side), the primary URL simply starts succeeding and the
+// fallback never fires.
+const RAW_ASSET_BASE = 'https://raw.githubusercontent.com/5tcolumnent-max/sb1-gugk6vvk/main/public/';
+const assetFallback = (path: string) => (e: { currentTarget: HTMLImageElement }) => {
+  const img = e.currentTarget;
+  const raw = `${RAW_ASSET_BASE}${path}`;
+  if (!img.src.endsWith(path) || img.src.startsWith(RAW_ASSET_BASE)) {
+    img.style.display = 'none';
+    return;
+  }
+  img.src = raw;
+};
+
+const LANE_AVATARS: Record<string, { src: string; path: string; position: string }> = {
+  Flip: { src: assetUrl('assets/flip-profile.jpg'), path: 'assets/flip-profile.jpg', position: '50% 20%' },
+  Rex: { src: assetUrl('assets/rex-paw.svg'), path: 'assets/rex-paw.svg', position: '50% 50%' },
+  Linda: { src: assetUrl('assets/luna-team-banner.webp'), path: 'assets/luna-team-banner.webp', position: '7% 50%' },
+  Moon: { src: assetUrl('assets/luna-team-banner.webp'), path: 'assets/luna-team-banner.webp', position: '31% 50%' },
+  Luna: { src: assetUrl('assets/luna-team-banner.webp'), path: 'assets/luna-team-banner.webp', position: '65% 50%' },
+  Gemini: { src: assetUrl('assets/luna-team-banner.webp'), path: 'assets/luna-team-banner.webp', position: '97% 50%' },
 };
 
 type HubMessage = { speaker: string; text: string; to?: string; id?: string };
@@ -847,7 +884,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
             <li key={i} className="flex items-start gap-3">
               <span className={`relative flex ${avatarSize} shrink-0 items-center justify-center rounded-full border font-bold ${lane ? lane.badge : 'bg-slate-700 text-white border-slate-500'} ${msg.speaker === 'Luna' ? 'badge-active' : ''}`}>
                 {lane ? lane.initial : msg.speaker.charAt(0)}
-                {avatar && (<img src={avatar.src} alt={SPEAKER_AVATAR_ALT[msg.speaker] || `${msg.speaker} avatar`} onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: avatar.position }} className={`absolute inset-0 ${lg ? 'h-12 w-12' : 'h-9 w-9'} rounded-full object-cover`} />)}
+                {avatar && (<img src={avatar.src} alt={SPEAKER_AVATAR_ALT[msg.speaker] || `${msg.speaker} avatar`} onError={assetFallback(avatar.path)} style={{ objectPosition: avatar.position }} className={`absolute inset-0 ${lg ? 'h-12 w-12' : 'h-9 w-9'} rounded-full object-cover`} />)}
                 {msg.speaker === 'Luna' && <Moon className={`absolute -bottom-1 -right-1 ${lg ? 'h-4 w-4' : 'h-3.5 w-3.5'} rounded-full bg-blue-900 text-sky-300 border border-sky-300/60`} />}
               </span>
               <button
@@ -879,7 +916,8 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   // the real signal that he is speaking); Rex's paw lights while a Rex
   // line is being spoken. Both badges are always shown while the room is
   // open: presence first, light when speaking. Voice only in here — no
-  // message list, no text input; texting stays on the hub page. The Talk
+  // message list, no text input; texting lives on Rex's face card
+  // (face-card fix batch, Dec 29, 2026). The Talk
   // and Listen controls below are the same state and handlers as the
   // main panel header, so the room runs on the same bridge wiring.
   const renderGroupView = () => {
@@ -893,7 +931,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
           <span className="ml-auto text-xs text-slate-400">Voice only</span>
         </div>
         <div className="relative">
-          <img src="/assets/luna-team-banner.webp" alt="The Crescent Crew team banner" className="w-full rounded-xl border border-slate-700/60" />
+          <img src={assetUrl('assets/luna-team-banner.webp')} alt="The Crescent Crew team banner" onError={assetFallback('assets/luna-team-banner.webp')} className="w-full rounded-xl border border-slate-700/60" />
           {Object.keys(BANNER_EMBLEMS).map((name) => {
             const emblem = BANNER_EMBLEMS[name];
             const lit = activeSpeaker === name;
@@ -907,13 +945,13 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
           })}
           <div className="absolute left-3 top-3 flex flex-col items-center gap-1">
             <span className="relative flex h-11 w-11 items-center justify-center overflow-hidden rounded-full border-2 transition-all duration-300" style={{ borderColor: flipLit ? '#6ee7b7' : 'rgba(113, 113, 122, 0.8)', boxShadow: flipLit ? '0 0 18px 3px rgba(52, 211, 153, 0.65)' : 'none', opacity: flipLit ? 1 : 0.85 }} title="Flip — present">
-              <img src="/assets/flip-profile.jpg" alt="Flip" onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: '50% 20%' }} className="absolute inset-0 h-11 w-11 rounded-full object-cover" />
+              <img src={assetUrl('assets/flip-profile.jpg')} alt="Flip" onError={assetFallback('assets/flip-profile.jpg')} style={{ objectPosition: '50% 20%' }} className="absolute inset-0 h-11 w-11 rounded-full object-cover" />
             </span>
             <span className="rounded-full bg-slate-950/70 px-2 py-0.5 text-[10px] font-bold text-white">Flip</span>
           </div>
           <div className="absolute right-3 top-3 flex flex-col items-center gap-1">
             <span className="relative flex h-11 w-11 items-center justify-center rounded-full border-2 bg-orange-950/80 transition-all duration-300" style={{ borderColor: rexLit ? '#fdba74' : 'rgba(249, 115, 22, 0.45)', boxShadow: rexLit ? '0 0 18px 3px rgba(249, 115, 22, 0.65)' : 'none', opacity: rexLit ? 1 : 0.85 }} title="Rex — present">
-              <img src="/assets/rex-paw.svg" alt="Rex paw print" className="h-6 w-6" />
+              <img src={assetUrl('assets/rex-paw.svg')} alt="Rex paw print" className="h-6 w-6" onError={assetFallback('assets/rex-paw.svg')} />
             </span>
             <span className="rounded-full bg-slate-950/70 px-2 py-0.5 text-[10px] font-bold text-white">Rex</span>
           </div>
@@ -932,7 +970,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
           <button onClick={toggleOpenMic} aria-label={openMic ? 'Turn open mic off' : 'Turn open mic on'} title="Open mic" className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-sm font-bold transition-colors ${openMic ? 'text-red-300 bg-red-500/15 border-red-500/40' : 'text-slate-300 bg-slate-800 border-slate-700/60 hover:text-white'}`}><span className={`h-2 w-2 rounded-full ${openMic ? 'bg-red-500 animate-pulse' : 'bg-slate-500'}`} />{openMic ? 'Open mic ON' : 'Open mic'}</button>
           <button onClick={() => setGroupOpen(false)} className="ml-auto px-3.5 py-2 rounded-xl bg-slate-800 border border-slate-700/60 text-sm text-slate-300 hover:text-white hover:bg-slate-700/50 transition-colors">Back to hub</button>
         </div>
-        <p className="text-xs text-slate-500">Voice only in here — like a conference call with the whole crew. Whoever is speaking, their emblem lights up. Texting stays on the hub page, same as always.</p>
+        <p className="text-xs text-slate-500">Voice only in here — like a conference call with the whole crew. Whoever is speaking, their emblem lights up. Texting lives on Rex's face card, same as always.</p>
       </div>
     );
   };
@@ -1016,11 +1054,11 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
 </span>
 </div>
 <div className="relative cursor-pointer" onClick={() => setGroupOpen(true)} title="Tap to open the group chat">
-<img src="/assets/luna-team-banner.webp" alt="The Crescent Crew team banner" className="w-full rounded-xl border border-slate-700/60" />
+<img src={assetUrl('assets/luna-team-banner.webp')} alt="The Crescent Crew team banner" onError={assetFallback('assets/luna-team-banner.webp')} className="w-full rounded-xl border border-slate-700/60" />
 <span className="badge-active absolute h-14 w-14 -translate-x-1/2 -translate-y-1/2 rounded-full" style={{ left: '59%', top: '60%' }} title="Luna is speaking" />
 </div>
 <div className="grid grid-cols-6 gap-2">
-{['Linda', 'Moon', 'Luna', 'Gemini', 'Rex', 'Nori'].map((name) => { const lane = LUNA_LANES.find((l) => l.name === name); if (!lane) return null; return (<div key={lane.name} onClick={() => selectPerson(lane.name)} title={`Tap to talk to ${lane.name}`} className="flex cursor-pointer flex-col items-center gap-1.5"><span className={`relative flex h-12 w-12 items-center justify-center rounded-full border text-base font-bold ${lane.badge} ${lane.name === selected ? 'badge-active' : ''}`} title={`${lane.name} sender badge`}>{lane.initial}{LANE_AVATARS[lane.name] && (<img src={LANE_AVATARS[lane.name].src} alt={`${lane.name} avatar`} onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: LANE_AVATARS[lane.name].position }} className="absolute inset-0 h-12 w-12 rounded-full object-cover" />)}{lane.icon === 'moon' && <Moon className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-blue-950 p-0.5 text-sky-300" />}{lane.icon === 'heart' && <Heart className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-amber-950 p-0.5 text-amber-300" />}</span><span className="text-xs font-bold text-slate-300">{lane.name}</span></div>); })}
+{['Linda', 'Moon', 'Luna', 'Gemini', 'Rex', 'Nori'].map((name) => { const lane = LUNA_LANES.find((l) => l.name === name); if (!lane) return null; return (<div key={lane.name} onClick={() => selectPerson(lane.name)} title={`Tap to talk to ${lane.name}`} className="flex cursor-pointer flex-col items-center gap-1.5"><span className={`relative flex h-12 w-12 items-center justify-center rounded-full border text-base font-bold ${lane.badge} ${lane.name === selected ? 'badge-active' : ''}`} title={`${lane.name} sender badge`}>{lane.initial}{LANE_AVATARS[lane.name] && (<img src={LANE_AVATARS[lane.name].src} alt={`${lane.name} avatar`} onError={assetFallback(LANE_AVATARS[lane.name].path)} style={{ objectPosition: LANE_AVATARS[lane.name].position }} className="absolute inset-0 h-12 w-12 rounded-full object-cover" />)}{lane.icon === 'moon' && <Moon className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-blue-950 p-0.5 text-sky-300" />}{lane.icon === 'heart' && <Heart className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-amber-950 p-0.5 text-amber-300" />}</span><span className="text-xs font-bold text-slate-300">{lane.name}</span></div>); })}
 </div>
 <div className="border-t border-slate-800 pt-4">
 <h3 className="text-base font-bold text-white mb-3">Conversation</h3>
@@ -1031,14 +1069,14 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
 ) : (
 <>
 <div className="relative mb-4 cursor-pointer" onClick={() => setGroupOpen(true)} title="Tap to open the group chat">
-<img src="/assets/luna-team-banner.webp" alt="The Crescent Crew team banner" className="w-full rounded-xl border border-slate-700/60" />
+<img src={assetUrl('assets/luna-team-banner.webp')} alt="The Crescent Crew team banner" onError={assetFallback('assets/luna-team-banner.webp')} className="w-full rounded-xl border border-slate-700/60" />
 <span className="absolute bottom-2 right-2 rounded-full bg-slate-950/70 border border-sky-500/40 px-2.5 py-1 text-[11px] font-bold text-sky-200">Tap for group chat</span>
 </div>
 <ul className="divide-y divide-slate-800/60">
             {LUNA_LANES.map((lane) => (
               <li key={lane.name} onClick={() => selectPerson(lane.name)} title={`Tap to talk to ${lane.name}`} className="flex cursor-pointer items-center gap-3 py-2.5">
                 <span className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-sm font-bold ${lane.badge} ${lane.name === selected ? 'badge-active' : ''}`} title={`${lane.name} sender badge`}>
-                  {lane.initial}{LANE_AVATARS[lane.name] && (<img src={LANE_AVATARS[lane.name].src} alt={`${lane.name} avatar`} onError={(e) => { e.currentTarget.style.display = 'none'; }} style={{ objectPosition: LANE_AVATARS[lane.name].position }} className="absolute inset-0 h-9 w-9 rounded-full object-cover" />)}
+                  {lane.initial}{LANE_AVATARS[lane.name] && (<img src={LANE_AVATARS[lane.name].src} alt={`${lane.name} avatar`} onError={assetFallback(LANE_AVATARS[lane.name].path)} style={{ objectPosition: LANE_AVATARS[lane.name].position }} className="absolute inset-0 h-9 w-9 rounded-full object-cover" />)}
                   {lane.icon === 'moon' && <Moon className="absolute -bottom-1 -right-1 h-3.5 w-3.5 rounded-full bg-blue-950 p-0.5 text-sky-300" />}
                   {lane.icon === 'heart' && <Heart className="absolute -bottom-1 -right-1 h-3.5 w-3.5 rounded-full bg-amber-950 p-0.5 text-amber-300" />}
                 </span>
@@ -1059,21 +1097,14 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
           </>)}
         </div>
         <div className="flex flex-col gap-3 px-6 py-4 border-t border-slate-800">
-          {!groupOpen && (
-          <form
-            onSubmit={(e) => { e.preventDefault(); sendTypedLine(); }}
-            className="flex items-center gap-2"
-          >
-            <input
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder={`Type to ${selected}…`}
-              aria-label={`Type a message to ${selected}`}
-              className="flex-1 min-w-0 rounded-xl bg-slate-800 border border-slate-700/60 px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500/50"
-            />
-            <button type="submit" className="px-4 py-2 rounded-xl bg-sky-600/80 border border-sky-500/40 text-sm font-bold text-white hover:bg-sky-600 transition-colors">Send</button>
-          </form>
-          )}
+          {/* The typed line no longer lives in this footer
+              (face-card fix batch, Dec 29, 2026): Flip's ruling —
+              the chat box was added to the wrong place; it belongs
+              on Rex's face card, and its bulk down here is what
+              piled the Hub menu up. The same form, the same draft
+              state and the same sendTypedLine road now render at
+              the bottom of the expanded face view below. The Hub
+              footer keeps only its buttons. */}
           <div className={`flex gap-2 ${groupOpen ? 'justify-between' : 'justify-end'}`}>
             {groupOpen && (
               <button onClick={() => setGroupOpen(false)} className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 border border-slate-700/60 text-sm text-slate-300 hover:text-white hover:bg-slate-700/50 transition-colors"><ArrowLeft className="w-4 h-4" />Back to hub</button>
@@ -1109,7 +1140,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
               <X className="w-6 h-6" />
             </button>
           </div>
-          <div className="flex-1 min-h-0">
+          <div className="relative flex-1 min-h-0">
             {/* Rex telemetry (Dec 28, 2026): the expanded face view is
                 the face-to-face conversation, so Rex's eye lives here —
                 the same large face as faceMain, the small face as the
@@ -1122,6 +1153,41 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
               onEyeChange={setEyeOpen}
               eyeToggleRef={eyeToggleRef}
             />
+            {/* Rex's media inset (face-card fix batch, Dec 29, 2026):
+                the media display on the face card, eye-style — a
+                small view at the top-right that expands to a player
+                when tapped. The eye's inset owns the top-left, the
+                face is centered, the mic/eye controls sit at the
+                bottom of the telemetry, and the chat box is the bar
+                below this whole area — the inset interferes with
+                none of them. It reads the same bank registry the
+                gallery panel reads; the gallery itself still opens
+                from the face menu's lines, unchanged. */}
+            <RexMediaInset onOpenGallery={() => setGalleryOpen(true)} />
+          </div>
+          {/* The chat box, on the face card where it belongs
+              (face-card fix batch, Dec 29, 2026 — moved, not copied:
+              this is the Hub footer's old typed-line form, with the
+              same draft state and the same sendTypedLine road, so a
+              typed line still goes to whoever is selected, exactly
+              as a spoken line does). It sits as the face view's
+              bottom bar, below the face, the eye toggle and the mic
+              emblem, so typing face-to-face with Rex never covers
+              any of them. */}
+          <div className="flex flex-none items-center gap-2 border-t border-slate-800 px-4 py-3">
+            <form
+              onSubmit={(e) => { e.preventDefault(); sendTypedLine(); }}
+              className="flex flex-1 items-center gap-2"
+            >
+              <input
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder={`Type to ${selected}…`}
+                aria-label={`Type a message to ${selected}`}
+                className="flex-1 min-w-0 rounded-xl bg-slate-800 border border-slate-700/60 px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500/50"
+              />
+              <button type="submit" className="px-4 py-2 rounded-xl bg-sky-600/80 border border-sky-500/40 text-sm font-bold text-white hover:bg-sky-600 transition-colors">Send</button>
+            </form>
           </div>
           {/* Rex's gallery & files panel (app batch, Dec 29, 2026;
               placement fixed the same day): what the face-card
