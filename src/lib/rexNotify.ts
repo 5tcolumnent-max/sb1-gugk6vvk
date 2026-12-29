@@ -72,7 +72,7 @@ export function rexNotifySupported(): boolean {
 export async function registerRexNotifyWorker(): Promise<ServiceWorkerRegistration | null> {
   if (!rexNotifySupported()) return null;
   try {
-    return await navigator.serviceWorker.register('/sw.js');
+    return await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`);
   } catch {
     return null;
   }
@@ -181,7 +181,7 @@ export function startRexNotifyWatcher(opts: {
       const lane = latest.title.startsWith('hub:') ? latest.title.slice(4) : 'Luna';
       new Notification(lane, {
         body: latest.body.slice(0, 120),
-        icon: '/assets/rex-paw.svg',
+        icon: `${import.meta.env.BASE_URL}assets/rex-paw.svg`,
         tag: 'rex-notify',
       });
     }
