@@ -1,0 +1,18 @@
+{
+  "background_color": "#020617",
+  "description": "Rex Autonomous Trinity Welfare AI — Sovereign 3.0",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "any",
+      "src": "assets/rex-paw.svg",
+      "type": "image/svg+xml"
+    }
+  ],
+  "name": "Rex — Autonomous Welfare AI",
+  "scope": ".",
+  "short_name": "Rex",
+  "start_url": ".",
+  "theme_color": "#020617"
+}
