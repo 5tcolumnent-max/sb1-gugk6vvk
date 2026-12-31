@@ -45,7 +45,11 @@ export function findAllowedEmailRecipient(raw: string): string | null {
   const cleaned = raw.trim();
   if (!cleaned || /[,;\s]/.test(cleaned)) return null;
   const lower = cleaned.toLowerCase();
-  return ALLOWED_EMAIL_RECIPIENTS.find((a) => a.toLowerCase() === lower) ?? null;
+  const team = ALLOWED_EMAIL_RECIPIENTS.find((a) => a.toLowerCase() === lower);
+  if (team) return team;
+  // SpaceX opened by Flip, Dec 31, 2026 (Tesla stays blocked).
+  if (/^[a-z0-9._%+-]+@(?:[a-z0-9-]+\.)*spacex\.com$/i.test(cleaned)) return cleaned;
+  return null;
 }
 
 export function isAllowedEmailRecipient(raw: string): boolean {

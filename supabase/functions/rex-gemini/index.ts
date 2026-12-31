@@ -139,7 +139,11 @@ const ALLOWED_EMAIL_RECIPIENTS = [
   { name: 'Flip', email: '5tcolumnent@gmail.com' },
 ] as const;
 
-type AllowedRecipient = (typeof ALLOWED_EMAIL_RECIPIENTS)[number];
+type AllowedRecipient = { name: string; email: string };
+
+// SpaceX opened for Rex by Flip on the call, 1:33 PM ET Dec 31, 2026 (Tesla stays blocked).
+// Any address at spacex.com (or a subdomain) may get a one-tap email card Flip sends himself.
+const SPACEX_EMAIL_RE = /^[a-z0-9._%+-]+@(?:[a-z0-9-]+\.)*spacex\.com$/i;
 
 type RexCard =
   | { v: 1; type: 'link'; label: string; url: string }
@@ -159,7 +163,10 @@ function findAllowedEmail(raw: string): AllowedRecipient | null {
   const cleaned = raw.trim().replace(/^[<("']+|[>)"'.,;:!?]+$/g, '');
   if (!cleaned || /[,;\s]/.test(cleaned)) return null;
   const lower = cleaned.toLowerCase();
-  return ALLOWED_EMAIL_RECIPIENTS.find((r) => r.email.toLowerCase() === lower) ?? null;
+  const team = ALLOWED_EMAIL_RECIPIENTS.find((r) => r.email.toLowerCase() === lower);
+  if (team) return { name: team.name, email: team.email };
+  if (SPACEX_EMAIL_RE.test(cleaned)) return { name: 'SpaceX', email: cleaned };
+  return null;
 }
 
 function buildMailtoUrl(to: string, subject: string, body: string): string {
@@ -174,7 +181,7 @@ function buildMailtoUrl(to: string, subject: string, body: string): string {
 
 function mentionsBlockedOrg(text: string): boolean {
   const t = text ?? '';
-  return /\b(?:space\s*x|tesla)\b/i.test(t) || /(?:^|[@./\s])(?:[a-z0-9-]+\.)*(?:spacex|tesla)\.[a-z]{2,}\b/i.test(t);
+  return /\btesla\b/i.test(t) || /(?:^|[@./\s])(?:[a-z0-9-]+\.)*tesla\.[a-z]{2,}\b/i.test(t);
 }
 
 const CONTACT_NEGATION_RE =
@@ -678,9 +685,9 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
       };
 
       const BLOCKED_ORG_REFUSAL =
-        "I can't contact SpaceX or Tesla, or prepare a message asking anyone to contact them. Over.";
+        "I can't contact Tesla, or prepare a message asking anyone to contact them. Over.";
       const ALLOWLIST_REFUSAL =
-        "I can only prepare emails to the team's allowed addresses: Nori (flip.mos215@mail.grokbot.com), Luna (LUNA-7342@muse.ai), or Flip (5tcolumnent@gmail.com). Over.";
+        "I can only prepare emails to the team's allowed addresses: Nori (flip.mos215@mail.grokbot.com), Luna (LUNA-7342@muse.ai), or Flip (5tcolumnent@gmail.com), or a spacex.com address you give me. Over.";
 
       if (mentionsBlockedOrg(message.body ?? '')) {
         return await replyAndExit(BLOCKED_ORG_REFUSAL, { refused: 'blocked_org' });
@@ -768,7 +775,7 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
         if (!hasConcreteMessage(outgoing)) {
           const recent = await loadRecentRexText();
           const composed = await composeWithGemini(
-            'Flip asked Rex to contact Nori in the Hub. Write one short, clear plain-text message (1-3 sentences, no markdown, no greeting fluff) from Rex on Flip\'s behalf based on Flip\'s request and recent conversation. Never mention or ask to contact SpaceX or Tesla.\n\n' +
+            'Flip asked Rex to contact Nori in the Hub. Write one short, clear plain-text message (1-3 sentences, no markdown, no greeting fluff) from Rex on Flip\'s behalf based on Flip\'s request and recent conversation. Never mention or ask to contact Tesla.\n\n' +
               'Flip\'s request: ' + (message.body ?? '') + '\n\n' +
               (recent ? 'Recent Rex conversation:\n' + recent : 'No earlier messages.'),
           );
@@ -848,7 +855,7 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
         if (!hasConcreteMessage(lunaMsg)) {
           const recent = await loadRecentRexText();
           const composed = await composeWithGemini(
-            'Flip asked Rex to leave a note for Luna on the bridge. Write one short, clear plain-text message (1-3 sentences, no markdown) from Rex for Flip based on Flip\'s request and recent conversation. Never mention or ask to contact SpaceX or Tesla.\n\n' +
+            'Flip asked Rex to leave a note for Luna on the bridge. Write one short, clear plain-text message (1-3 sentences, no markdown) from Rex for Flip based on Flip\'s request and recent conversation. Never mention or ask to contact Tesla.\n\n' +
               'Flip\'s request: ' + (message.body ?? '') + '\n\n' +
               (recent ? 'Recent Rex conversation:\n' + recent : 'No earlier messages.'),
           );
@@ -932,7 +939,7 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
         if (!hasConcreteMessage(emailContent)) {
           const recent = await loadRecentRexText();
           const composed = await composeWithGemini(
-            `Flip asked Rex to prepare an email to ${recipient.name}. Respond in two lines:\nSubject: <short subject, max 80 chars>\nBody: <1-3 concise plain-text sentences, no markdown>\nNever mention or ask to contact SpaceX or Tesla.\n\nFlip's request: ` +
+            `Flip asked Rex to prepare an email to ${recipient.name}. Respond in two lines:\nSubject: <short subject, max 80 chars>\nBody: <1-3 concise plain-text sentences, no markdown>\nNever mention or ask to contact Tesla.\n\nFlip's request: ` +
               (message.body ?? '') + '\n\n' +
               (recent ? 'Recent Rex conversation:\n' + recent : 'No earlier messages.'),
           );
