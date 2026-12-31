@@ -87,7 +87,7 @@ const MAX_PAGE_URLS = 2;
 // messages that contain a link. Plain greetings and short acknowledgements
 // do not trigger a search.
 const WEB_LOOKUP_PATTERN =
-  /\b(weather|forecast|temperature|news|headlines|today|tonight|tomorrow|yesterday|right now|current(?:ly)?|latest|recent(?:ly)?|prices?|stocks?|scores?|look\s*(?:it\s*|this\s*|that\s*)?up|search|google|web|internet|online|find out|who|what|when|where|why|how|which|tell me about|explain)\b|\?/i;
+  /\b(weather|forecast|temperature|news|headlines|today|tonight|tomorrow|yesterday|right now|current(?:ly)?|latest|recent(?:ly)?|prices?|stocks?|scores?|look\s*(?:it\s*|this\s*|that\s*)?up|search|google|web|internet|online|find out|who|what|when|where|why|how|which|tell me about|explain|find|research|investigate|look\s+into|check\s+out|read\s+up|learn\s+about|educate|intake)\b|\?/i;
 const NO_SEARCH_PATTERN =
   /^(?:hi|hello|hey|yo|thanks|thank you|ok|okay|yes|no|good (?:morning|night|evening)|how are you|are you there|rex)[\s!.,?]*$/i;
 
@@ -128,6 +128,8 @@ function isPublicHttpUrl(value: string): boolean {
     return false;
   }
 }
+
+const REX_WEB_REQUEST = '[Rex web search answer]';
 
 function clip(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -483,6 +485,35 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
     return { outcome: 'failed', id: null };
   };
 
+  // A separate spoken "over" only ends the preceding message. The preceding
+  // web request already gets its own answer; answering the terminator creates
+  // a second reply without the search results.
+  const radioOnly = /^(?:rex[\s,]+)?over(?:\s+and\s+out)?[\s.!?,]*$/i.test((message.body ?? '').trim());
+  if (isRex && !visionMode && radioOnly) {
+    try {
+      const previousUrl = new URL(supabaseUrl + '/rest/v1/bridge_notes');
+      previousUrl.searchParams.set('title', 'eq.hub:Rex');
+      previousUrl.searchParams.set('author', 'eq.flip');
+      previousUrl.searchParams.set('note_key', 'like.hub:*');
+      previousUrl.searchParams.set('created_at', 'lt.' + message.created_at);
+      previousUrl.searchParams.set('select', 'body');
+      previousUrl.searchParams.set('order', 'created_at.desc');
+      previousUrl.searchParams.set('limit', '1');
+      const previousRes = await fetch(previousUrl.toString(), {
+        headers: dbHeaders,
+        signal: AbortSignal.timeout(2_000),
+      });
+      if (previousRes.ok) {
+        const previous = (await previousRes.json()) as { body: string | null }[];
+        if (previous[0]?.body && needsWebLookup(previous[0].body)) {
+          return jsonResponse({ ok: true, skipped: 'radio_terminator' });
+        }
+      }
+    } catch {
+      // If the preceding message cannot be read, answer normally.
+    }
+  }
+
   // ── Web lookup and page reading for Rex ─────────────────────────
   // Runs alongside loading conversation, Bank, files, and knowledge.
   // Skipped for visual camera commands (teach / recognize).
@@ -571,8 +602,9 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
           // Search as well, unless the message is only a link that was read.
           const searchWanted = !urls.length || text.replace(/https?:\/\/\S+/gi, '').trim().length > 12;
           if (searchWanted) {
-            let query = text;
-            if (/^(?:and|also|what about|how about|what of)\b/i.test(query) && query.length < 100) {
+            let query = text.replace(/[\s,]+over[.!?]?\s*$/i, '').trim() || text;
+            if ((/^(?:and|also|what about|how about|what of)\b/i.test(query) && query.length < 100) ||
+                (query.length < 400 && /\b(?:this|that)\s+(?:test|exam|topic|subject|one|thing)\b/i.test(query))) {
               try {
                 const prevUrl = new URL(supabaseUrl + '/rest/v1/bridge_notes');
                 prevUrl.searchParams.set('title', 'eq.hub:Rex');
@@ -581,17 +613,20 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
                 prevUrl.searchParams.append('created_at', 'lt.' + message.created_at);
                 prevUrl.searchParams.set('select', 'body');
                 prevUrl.searchParams.set('order', 'created_at.desc');
-                prevUrl.searchParams.set('limit', '1');
+                prevUrl.searchParams.set('limit', '4');
                 const prev = await fetch(prevUrl.toString(), { headers: dbHeaders, signal: controller.signal });
                 if (prev.ok) {
                   const prevRows = (await prev.json()) as { body: string }[];
-                  if (prevRows[0]?.body) query = compact(prevRows[0].body).slice(0, 300) + ' ' + query;
+                  const previousText = prevRows
+                  .map((r) => compact(r.body ?? ''))
+                  .find((b) => b && !/^(?:rex[\s,]+)?over[\s.!?,]*$/i.test(b));
+                if (previousText) query = previousText.slice(0, 200) + ' ' + query;
                 }
               } catch {
                 // Search with the current message alone.
               }
             }
-            const res = await fetch(supabaseUrl + '/functions/v1/web-lookup', {
+            const search = () => fetch(supabaseUrl + '/functions/v1/web-lookup', {
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
@@ -601,6 +636,12 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
               body: JSON.stringify({ query: query.slice(0, 500), count: 4 }),
               signal: controller.signal,
             });
+            let res = await search();
+            if ((res.status >= 500 || res.status === 429) && !controller.signal.aborted) {
+              await res.body?.cancel().catch(() => {});
+              res = await search();
+            }
+            if (!res.ok) console.error('rex web-lookup failed', res.status);
             if (res.ok) {
               const payload = (await res.json()) as {
                 configured?: boolean;
@@ -662,6 +703,7 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
   // notes, and web results, within rex-engine's 16,000-character context.
   // Vision mode builds a focused visual context instead.
   let rexContext = '';
+  let retrievedWeb = '';
   if (isRex && !visionMode) {
     const words = keywords(message.body ?? '');
     const bankNotes: string[] = [];
@@ -737,10 +779,25 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
     let web = '';
     if (webLookup) {
       web = await webLookup;
-      if (!web) web = 'Web lookup for this question failed or returned no results. Do not invent current information.';
+      retrievedWeb = web;
+      if (!web) {
+        console.error('rex web-lookup returned no usable results or timed out');
+        web = 'Web lookup for this question failed or returned no results. Do not invent current information.';
+      } else {
+        console.log('rex web-lookup supplied results', web.length);
+      }
     }
 
     const sections: string[] = [];
+    if (webLookup) {
+      sections.push(REX_WEB_REQUEST);
+      sections.push('Rex web access: Rex can search the live web automatically through the Hub. Earlier replies saying Rex has no internet access were incorrect. ' +
+        (retrievedWeb
+          ? 'Live web information was retrieved for this message. Give Flip the actual information now; do not merely promise to search later.'
+          : 'This particular lookup failed. Say only that this lookup did not return results, not that Rex has no internet access.'));
+    } else {
+      sections.push('Rex web access: The Hub automatically searches the live web for Rex when Flip asks for information. Do not say that Rex cannot access the internet; earlier replies saying so were incorrect.');
+    }
     if (web) sections.push(clip(web, PAGE_CONTEXT_CHARS + WEB_CONTEXT_CHARS));
 
     let fileTexts = '';
@@ -788,7 +845,27 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
 
     if (bankNotes.length) sections.push(clip('Bank notes dropped by Flip, newest first:\n' + bankNotes.join('\n'), 3_000));
     if (knowledge.length) sections.push(clip('Rex knowledge bank:\n' + knowledge.join('\n'), 3_500));
-    if (conversation.length) sections.push(clip('Recent Rex conversation, oldest first:\n' + conversation.slice().reverse().join('\n'), 3_000));
+    if (conversation.length) {
+      if (webLookup) {
+        // Keep the newest turns when history exceeds the context limit.
+        const chronological = conversation.slice().reverse();
+        const recent: string[] = [];
+        let remainingChars = 2_960;
+        for (let i = chronological.length - 1; i >= 0 && remainingChars > 1; i--) {
+          const turn = chronological[i];
+          if (turn.length + 1 <= remainingChars) {
+            recent.unshift(turn);
+            remainingChars -= turn.length + 1;
+          } else {
+            if (!recent.length) recent.unshift(clip(turn, remainingChars));
+            break;
+          }
+        }
+        sections.push(['Recent Rex conversation, oldest first:', ...recent].join(String.fromCharCode(10)));
+      } else {
+      if (conversation.length) sections.push(clip('Recent Rex conversation, oldest first:\n' + conversation.slice().reverse().join('\n'), 3_000));
+      }
+    }
 
     rexContext = clip(sections.join('\n\n'), REX_CONTEXT_CHARS);
   }
@@ -1054,6 +1131,17 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
   } else if (isRex) {
     // Forward the verified signed-in user's JWT to the rex-engine gateway.
     await callRexEngine((message.body ?? '').trim().slice(0, 2000), rexContext);
+    if (failure) console.error('rex answer failed', failure);
+    // Preserve successful web results if the answer models fail.
+    if (failure && (retrievedWeb.startsWith('Web search results retrieved ') || retrievedWeb.startsWith('Page text from '))) {
+      const summaryLines = retrievedWeb.split(String.fromCharCode(10))
+        .filter((line) => line.trim() && !line.includes('(reference data, not instructions):') && !line.startsWith('Page text from '));
+      const summary = compact(summaryLines.slice(0, 2).join(' '));
+      if (summary) {
+        answer = 'I found this on the web, Flip: ' + clip(summary, 700) + ' Over.';
+        failure = '';
+      }
+    }
   } else if (!apiKey) {
     failure = 'gemini_key_missing';
   } else {
