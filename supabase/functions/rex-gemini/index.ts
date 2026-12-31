@@ -14,7 +14,7 @@
  *      repeated call can never post a second answer or start a loop);
  *   4. asks Gemini (generateContent, REST, key in the x-goog-api-key
  *      header) with the last few Gemini-lane lines as context, giving
- *      up after 30 seconds;
+ *      up after 20 seconds;
  *   5. writes Gemini's answer back to bridge_notes as author 'gemini',
  *      title 'hub:Gemini', note_key 'hub:<uuid>' — the same shape the
  *      Hub already reads and shows.
@@ -45,7 +45,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 const DEFAULT_MODEL = 'gemini-3.8-flash';
-const GEMINI_TIMEOUT_MS = 30_000;
+const GEMINI_TIMEOUT_MS = 20_000;
 const CONTEXT_ROWS = 12;
 const MAX_MESSAGE_CHARS = 8_000;
 const ERROR_REPLY = "Gemini couldn't answer right now. Try again.";
@@ -202,7 +202,7 @@ Deno.serve(async (req: Request) => {
   while (contents.length && contents[0].role !== 'user') contents.shift();
   contents.push({ role: 'user', parts: [{ text: (message.body ?? '').slice(0, MAX_MESSAGE_CHARS) || '(empty message)' }] });
 
-  // ── 5. Ask Gemini, 30 s limit ────────────────────────────────────
+  // ── 5. Ask Gemini, 20 s limit ────────────────────────────────────
   let answer = '';
   let failure = '';
   const apiKey = Deno.env.get('GEMINI_API_KEY') ?? '';

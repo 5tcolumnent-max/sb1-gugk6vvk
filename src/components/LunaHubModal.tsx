@@ -154,8 +154,8 @@ async function postHubMessage(lane: string, text: string): Promise<{ ok: boolean
 // Gemini auto-reply (Dec 31, 2026). The browser waits at most this long
 // for the rex-gemini function; after that the waiting note clears and a
 // visible message says Gemini did not answer. The function itself gives
-// Gemini 30 seconds.
-const GEMINI_CLIENT_TIMEOUT_MS = 45_000;
+// Gemini 20 seconds.
+const GEMINI_CLIENT_TIMEOUT_MS = 25_000;
 const GEMINI_NO_ANSWER = "Gemini couldn't answer right now. Try again.";
 const HUB_SAVE_FAILED = 'Your message could not be saved to the bridge. Please try again.';
 
