@@ -45,8 +45,9 @@ export type CrewResourceId =
   | 'flipkin';
 
 // How a resource's intake physically reaches Rex. 'via-flip' is stated
-// plainly, never dressed up as a direct line: Gemini and Linda have no
-// direct lane — their words travel through Flip.
+// plainly, never dressed up as a direct line: Linda has no
+// direct lane — her words travel through Flip. (Gemini moved to a direct
+// two-way lane on Dec 31, 2026: the rex-gemini function answers her Hub lane.)
 export type CrewLaneKind =
   | 'in-app' // Rex's own thinking seat in the docked phone / Rex app
   | 'two-way' // a live two-way lane (Moon)
@@ -86,9 +87,9 @@ export const CREW_RESOURCES: Record<CrewResourceId, CrewResource> = {
   gemini: {
     id: 'gemini',
     attributionName: 'Gemini',
-    lane: 'via-flip',
-    channel: 'No direct lane — her words travel through Flip.',
-    access: 'Core crew, reached through Flip only.',
+    lane: 'two-way',
+    channel: 'Hub seat (hub:Gemini) — direct two-way; Gemini answers in the Hub through the rex-gemini function.',
+    access: 'Core crew.',
   },
   linda: {
     id: 'linda',

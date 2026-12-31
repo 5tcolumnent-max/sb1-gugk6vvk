@@ -21,7 +21,7 @@ const LUNA_LANES = [
   { name: 'Luna', detail: 'Keeper of the hub.', initial: 'L', badge: 'bg-blue-900 text-sky-200 border-sky-300/60', icon: 'moon', active: true },
   { name: 'Moon', detail: 'Messenger lane.', initial: 'M', badge: 'bg-slate-200 text-slate-800 border-slate-300', icon: null, active: false },
   { name: 'Rex', detail: 'App + Prototype One.', initial: 'R', badge: 'bg-orange-700 text-orange-100 border-orange-300/60', icon: null, active: false },
-  { name: 'Gemini', detail: 'Edge correspondent — messages carried by Flip.', initial: 'G', badge: 'bg-gradient-to-br from-violet-600 to-blue-500 text-white border-violet-300/60', icon: null, active: false },
+  { name: 'Gemini', detail: 'Direct two-way — Gemini answers here.', initial: 'G', badge: 'bg-gradient-to-br from-violet-600 to-blue-500 text-white border-violet-300/60', icon: null, active: false },
   { name: 'Linda', detail: 'Through Flip only.', initial: 'L', badge: 'bg-amber-500 text-amber-950 border-amber-300', icon: 'heart', active: false },
   { name: 'Nori', detail: 'Grok-side — words relayed through Luna.', initial: 'N', badge: 'bg-teal-700 text-teal-100 border-teal-300/60', icon: null, active: false },
 ];
@@ -124,21 +124,40 @@ async function fetchHubMessages(): Promise<HubMessage[] | null> {
   return (data as HubRow[]).map(hubRowToMessage).reverse();
 }
 
-async function postHubMessage(lane: string, text: string): Promise<boolean> {
+// Gemini auto-reply (Dec 31, 2026): the saved row's id comes back too, so
+// the Gemini lane can hand exactly that message to the rex-gemini function.
+async function postHubMessage(lane: string, text: string): Promise<{ ok: boolean; id: string | null }> {
   const uuid =
     typeof crypto !== 'undefined' && 'randomUUID' in crypto
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const noteKey = `hub:${uuid}`;
   const { error } = await hubDb.from('bridge_notes').insert({
     source_chat: 'main',
     author: 'flip',
     kind: 'note',
-    note_key: `hub:${uuid}`,
+    note_key: noteKey,
     title: `hub:${lane}`,
     body: text,
   });
-  return !error;
+  if (error) return { ok: false, id: null };
+  let id: string | null = null;
+  if (lane === 'Gemini') {
+    // note_key is unique per line, so it finds the row just saved even if
+    // the insert itself did not return it.
+    const { data } = await hubDb.from('bridge_notes').select('id').eq('note_key', noteKey).limit(1);
+    id = Array.isArray(data) && data[0]?.id ? String(data[0].id) : null;
+  }
+  return { ok: true, id };
 }
+
+// Gemini auto-reply (Dec 31, 2026). The browser waits at most this long
+// for the rex-gemini function; after that the waiting note clears and a
+// visible message says Gemini did not answer. The function itself gives
+// Gemini 30 seconds.
+const GEMINI_CLIENT_TIMEOUT_MS = 45_000;
+const GEMINI_NO_ANSWER = "Gemini couldn't answer right now. Try again.";
+const HUB_SAVE_FAILED = 'Your message could not be saved to the bridge. Please try again.';
 
 const SPEAKER_BUBBLES: Record<string, string> = {
   Flip: 'bg-slate-800 text-slate-200',
@@ -383,6 +402,14 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   // render instantly from local state; the poll below keeps them visible
   // until the bridge copy shows up, so his words never vanish on a hiccup.
   const pendingRef = useRef<HubMessage[]>([]);
+  // Gemini auto-reply (Dec 31, 2026): Gemini's own waiting note and status
+  // line, separate from Rex's face. geminiWaitRef counts the Gemini
+  // requests still in flight so overlapping sends clear only when the
+  // last one finishes.
+  const [geminiWaiting, setGeminiWaiting] = useState(false);
+  const [geminiNotice, setGeminiNotice] = useState<string | null>(null);
+  const [hubSendError, setHubSendError] = useState<string | null>(null);
+  const geminiWaitRef = useRef(0);
 
   // ── Phase 2: speak-on-arrival ──────────────────────────────────────────
   // seenIdsRef holds the bridge row ids this panel has already accounted
@@ -627,12 +654,57 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     const msg: HubMessage = { speaker: 'Flip', text, to: selected };
     pendingRef.current = [...pendingRef.current, msg];
     setMessages((prev) => [...prev, msg]);
-    void postHubMessage(selected, text).then(async (ok) => {
-      if (!ok) return;
+    const lane = selected;
+    setHubSendError(null);
+    void postHubMessage(lane, text).then(async (saved) => {
+      if (!saved.ok) {
+        // Failed saves used to vanish silently; say so instead.
+        pendingRef.current = pendingRef.current.filter((m) => m !== msg);
+        setMessages((prev) => prev.filter((m) => m !== msg));
+        setHubSendError(HUB_SAVE_FAILED);
+        return;
+      }
       pendingRef.current = pendingRef.current.filter((m) => m !== msg);
       const rows = await fetchHubMessages();
       if (rows) setMessages(rows);
+      if (lane === 'Gemini') void askGemini(saved.id);
     });
+  };
+
+  // Gemini auto-reply (Dec 31, 2026): after a Gemini-lane line is saved,
+  // ask the rex-gemini Supabase function to answer it. The function writes
+  // Gemini's reply (or a short "couldn't answer" line) back to the bridge,
+  // and the normal poll brings it into the conversation. The waiting note
+  // always clears: when the function answers, when it fails, or after
+  // GEMINI_CLIENT_TIMEOUT_MS — whichever comes first.
+  const askGemini = async (rowId: string | null) => {
+    geminiWaitRef.current += 1;
+    setGeminiWaiting(true);
+    setGeminiNotice(null);
+    let timer: number | undefined;
+    try {
+      if (!rowId) throw new Error('missing row id');
+      const timeout = new Promise<'timeout'>((resolve) => {
+        timer = window.setTimeout(() => resolve('timeout'), GEMINI_CLIENT_TIMEOUT_MS);
+      });
+      const call = supabase.functions
+        .invoke('rex-gemini', { body: { id: rowId } })
+        .then((result) => (result.error ? 'failed' : 'done'))
+        .catch(() => 'failed');
+      const outcome = await Promise.race([call, timeout]);
+      const rows = await fetchHubMessages();
+      if (rows) {
+        const pending = pendingRef.current;
+        setMessages(pending.length ? [...rows, ...pending] : rows);
+      }
+      if (outcome !== 'done') setGeminiNotice(GEMINI_NO_ANSWER);
+    } catch {
+      setGeminiNotice(GEMINI_NO_ANSWER);
+    } finally {
+      if (timer !== undefined) window.clearTimeout(timer);
+      geminiWaitRef.current = Math.max(0, geminiWaitRef.current - 1);
+      if (geminiWaitRef.current === 0) setGeminiWaiting(false);
+    }
   };
 
   // One road for every spoken line, Talk button or open mic: render
@@ -646,11 +718,20 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     const msg: HubMessage = { speaker: 'Flip', text, to: selected };
     pendingRef.current = [...pendingRef.current, msg];
     setMessages((prev) => [...prev, msg]);
-    void postHubMessage(selected, text).then(async (ok) => {
-      if (!ok) return;
+    const lane = selected;
+    setHubSendError(null);
+    void postHubMessage(lane, text).then(async (saved) => {
+      if (!saved.ok) {
+        // Failed saves used to vanish silently; say so instead.
+        pendingRef.current = pendingRef.current.filter((m) => m !== msg);
+        setMessages((prev) => prev.filter((m) => m !== msg));
+        setHubSendError(HUB_SAVE_FAILED);
+        return;
+      }
       pendingRef.current = pendingRef.current.filter((m) => m !== msg);
       const rows = await fetchHubMessages();
       if (rows) setMessages(rows);
+      if (lane === 'Gemini') void askGemini(saved.id);
     });
   };
 
@@ -1063,6 +1144,13 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
 <div className="border-t border-slate-800 pt-4">
 <h3 className="text-base font-bold text-white mb-3">Conversation</h3>
 {renderConversation('lg')}
+        {(geminiWaiting || geminiNotice || hubSendError) && (
+          <div className="mt-3 space-y-1" role="status" aria-live="polite">
+            {geminiWaiting && <p className="text-xs text-violet-200">Gemini is thinking…</p>}
+            {!geminiWaiting && geminiNotice && <p className="text-xs text-amber-200">{geminiNotice}</p>}
+            {hubSendError && <p className="text-xs text-red-300">{hubSendError}</p>}
+          </div>
+        )}
 <p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked, through the bridge to Luna — and her replies land back here on their own, spoken out loud when Listen is on.</p>
 </div>
 </div>
@@ -1090,6 +1178,13 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
 <p className="mb-3 text-xs text-slate-400">Talking to: <span className="font-bold text-sky-300">{selected}</span> — tap a face to switch.</p>
 {selected === 'Nori' && (<p className="mb-3 text-xs text-teal-200/80">Nori has no direct pipe into the Hub. Your words to her travel through Luna, and her replies arrive relayed through Luna — labeled as hers, in her lane.</p>)}
 {renderConversation('sm')}
+{(geminiWaiting || geminiNotice || hubSendError) && (
+<div className="mt-3 space-y-1" role="status" aria-live="polite">
+  {geminiWaiting && <p className="text-xs text-violet-200">Gemini is thinking…</p>}
+  {!geminiWaiting && geminiNotice && <p className="text-xs text-amber-200">{geminiNotice}</p>}
+  {hubSendError && <p className="text-xs text-red-300">{hubSendError}</p>}
+</div>
+)}
 <p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked, through the bridge to Luna — and her replies land back here on their own, spoken out loud when Listen is on.</p>
 </div>
 <p className="mt-4 text-xs text-slate-500">The lane list is fixed. The conversation is live through the bridge.</p>
