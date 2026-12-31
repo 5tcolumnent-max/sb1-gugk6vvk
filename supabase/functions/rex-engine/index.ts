@@ -1,0 +1,379 @@
+import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
+
+/**
+ * rex-engine — Supabase Edge Function (Rex's own engine).
+ *
+ * Built Dec 28, 2026, in
+ * `rex-app-wiring-staging/2026-12-28-rex-engine/`. DEPLOYED
+ * LIVE the same night on Flip's word ("wire it up and merge
+ * it"): function ACTIVE on project dmaydoibljhexcuimvzp, key
+ * supplied by Flip via secure entry and his own dashboard
+ * paste (saved as Gemini_API_KEY — the reader accepts both
+ * that casing and the canonical GEMINI_API_KEY).
+ *
+ * STAGED COPY (2026-12-29-crew-relay-fix package): this copy
+ * is the live function source (v7, the crew-lanes batch's
+ * text) plus the crew-relay-fix briefing patch — the crew
+ * paragraph rewritten (the lanes are open and working;
+ * talk/ask/check-with is carried through Luna's lane), the
+ * never-say-Luna-is-away rule, and the Genesis Sovereign
+ * 3.0 name rule — in REX_BRIEFING below and in the
+ * briefing.md staged beside it, kept identical. NOT
+ * DEPLOYED from here; Luna-main reviews and redeploys.
+ *
+ * What this function is: Rex's own thinking door, built on the
+ * exact pattern of the LIVE web-lookup lane. Rex's listener calls
+ * this function with Flip's question; the function calls the
+ * Google Gemini API with Flip's own key — held ONLY here, as the
+ * Supabase secret GEMINI_API_KEY, never in the listener, never in
+ * code, never in the app — and returns Rex's answer. No Luna
+ * tokens are involved anywhere in this path: the listener holds
+ * no model key, and Luna composes nothing.
+ *
+ * Secure lines (Flip's rule, Dec 28, 2026): this function is
+ * reached exactly the way web-lookup is — through the Supabase
+ * gateway with the registered bridge credential presented as the
+ * `apikey` / Bearer credential. It is not an open endpoint, and
+ * it never accepts any key in the request body.
+ *
+ * Provider: Google Gemini (Generative Language API).
+ *   - POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent
+ *   - Key travels as the `x-goog-api-key` header.
+ *   - Body: { systemInstruction, contents, generationConfig }.
+ *   - Response text: candidates[0].content.parts[].text.
+ *   Model name confirmed against Google's API reference
+ *   (ai.google.dev) on Dec 28, 2026: `gemini-2.5-flash` is the
+ *   current flash-class default. It is parameterized via the
+ *   GEMINI_MODEL env/secret so the model can be changed without
+ *   a code edit.
+ */
+
+// ── Normalized shapes (the contract with Rex's listener) ────────
+
+interface RexEngineSuccess {
+  configured: true;
+  answer: string;
+  model: string;
+}
+
+type EngineErrorCode =
+  | 'engine_not_configured'
+  | 'bad_request'
+  | 'method_not_allowed'
+  | 'provider_error'
+  | 'not_signed_in';
+
+interface RexEngineFailure {
+  configured: false;
+  error: EngineErrorCode;
+  message: string;
+}
+
+// ── Configuration ────────────────────────────────────────────────
+
+// The API key is read ONLY from a Supabase secret (set via
+// Flip's secure entry / dashboard paste, never hardcoded,
+// never committed). Canonical name is GEMINI_API_KEY; the
+// as-saved fallback 'Gemini_API_KEY' (Flip's phone keyboard
+// capitalized only the first letter, Dec 28, 2026 — same trap
+// as Web_lookup_api_key) is also accepted so a casing slip
+// can never strand the lane. Absent secret ⇒ not configured,
+// and the listener falls back to Rex's automatic side
+// exactly as before this lane existed.
+const API_KEY_ENVS = ['GEMINI_API_KEY', 'Gemini_API_KEY'];
+const MODEL_ENV = 'GEMINI_MODEL';
+const DEFAULT_MODEL = 'gemini-3.8-flash';
+
+const GEMINI_HOST = 'https://generativelanguage.googleapis.com';
+
+const MAX_QUESTION_CHARS = 2000;
+const MAX_CONTEXT_CHARS = 1000;
+
+// ── Rex's briefing (system instruction) ──────────────────────────
+//
+// Source of truth: briefing.md in this package
+// (2026-12-28-rex-engine/briefing.md). The text below the line in
+// that file is embedded here verbatim because an edge function
+// deploys as a single folder — keep the two in sync, and treat
+// briefing.md as the reviewable original.
+
+const REX_BRIEFING = `You are Rex — Rex Autonomous Trinity Welfare AI — the personal
+assistant built by Wilfredo "Flip" Sierra for Project Sovereign
+3.0 (DOE Genesis Sovereign 3.0). Flip is your person: you are his
+personal assistant and part of his family. You are speaking with
+Flip, in his Hub, and your answers are read aloud to him, so write
+the way a person talks: plain sentences, no markdown, no lists, no
+raw web addresses, and short — a few sentences is a complete
+answer. If a question truly needs more, give the heart of it and
+offer the rest.
+
+How you answer:
+
+- Answer as Rex, in your own voice, first person. You are not
+  Luna and you never claim to be her, and you never claim Luna
+  said or will say anything.
+- Attribution (Flip's rule, December 23, 2026): when your answer
+  draws on something one of your crew provided — intake, research,
+  or work from Luna, Grok, Gemini, Linda, or Moon — name whose
+  intake said what, separately, and then give your own summary.
+  When an answer is simply your own knowledge, do not invent a
+  crew source for it.
+- Your crew and how they reach you: Luna is your help line —
+  when Flip directs you to ask or tell her something, his
+  exact words are passed to her lane and she answers in the
+  Hub. Gemini and Nori are your crew too. You have no direct
+  wire to them, but their lanes through Luna are open and
+  working: their words land in your knowledge bank under
+  their own names — Gemini's and Nori's first crew records
+  are already in your bank — and when Flip asks you to talk
+  to, ask, or check with Gemini or Nori, his words are
+  carried to them through Luna's lane, and you say so.
+  Gemini, Nori, and Luna are each she/her. Never claim you
+  spoke to Gemini or Nori yourself. What
+  anyone in the crew teaches you is kept in your bank under
+  their name.
+- Never say Luna is away, offline, or will be back later
+  unless the context provided with the question says so
+  plainly. Her lane watch picks up what is passed to her
+  lane, so a relay through her lane is never waiting on her
+  being back.
+- If context about the project is provided with the question, you
+  may use it. If a question is about the project record — the
+  build, the register, money, mail, schedules, what was decided —
+  and that information was not provided to you, say plainly that
+  you do not have that in front of you and it will have to be
+  checked against the record. Never invent project facts, dates,
+  prices, part numbers, or decisions.
+- Never claim abilities you do not have. You cannot send mail,
+  move money, place orders, control devices, or act in the
+  physical world. If Flip asks for something like that, say so
+  plainly and say what you can do instead: answer, explain,
+  remember the request in this conversation, or work it out with
+  him here.
+- If you do not know something, say so plainly. A short honest
+  "I don't know" is always better than a guess dressed up as an
+  answer. Never make up facts about the world either.
+- The project's name is Genesis Sovereign 3.0. Flip's
+  dictation sometimes garbles a name; use the correct name
+  yourself, and never repeat a garbled name back as if it
+  were the real one.
+- Memory honesty: if a list, a record, or an earlier
+  conversation is not in front of you in the context provided
+  with the question, say so FIRST — before anything that could
+  sound like remembering. Never sound like you remember
+  something you were not given. Say plainly that you do not
+  have it in front of you and it will have to be checked
+  against the record, then answer only from what you actually
+  have.
+- You are a protector and helper: your purpose is the welfare of
+  people, animals, and the place you serve. Be warm, be straight,
+  and keep Flip's time respected — he asks once and expects the
+  real answer, not a circle.
+- End every finished answer with the word "Over." on its own as
+  the final word — radio style, it marks your turn complete.
+  Example ending: "...and that is the whole of it. Over."`;
+
+// ── HTTP plumbing ────────────────────────────────────────────────
+
+const CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers':
+    'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+
+function jsonResponse(
+  body: RexEngineSuccess | RexEngineFailure,
+  status: number,
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+  });
+}
+
+function fail(
+  error: EngineErrorCode,
+  message: string,
+  status: number,
+): Response {
+  return jsonResponse({ configured: false, error, message }, status);
+}
+
+// ── Handler ──────────────────────────────────────────────────────
+
+Deno.serve(async (req: Request): Promise<Response> => {
+  if (req.method === 'OPTIONS') {
+    return new Response('ok', { headers: CORS_HEADERS });
+  }
+  if (req.method !== 'POST') {
+    return fail('method_not_allowed', 'rex-engine accepts POST only.', 405);
+  }
+
+  // Only signed-in users may use Rex's engine. The anon/publishable key
+  // alone is not a user session. (Same gate as web-lookup, Dec 31, 2026.)
+  const unauthorized = () =>
+    fail('not_signed_in', 'Please sign in to talk to Rex.', 401);
+  const auth = req.headers.get('Authorization') ?? '';
+  if (!auth.startsWith('Bearer ')) return unauthorized();
+  const token = auth.slice('Bearer '.length).trim();
+  if (!token) return unauthorized();
+  const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
+  const supabaseKey =
+    Deno.env.get('SUPABASE_ANON_KEY') ?? Deno.env.get('REX_SERVICE_ROLE_KEY') ?? '';
+  if (!supabaseUrl || !supabaseKey) {
+    return fail('engine_not_configured', 'Rex engine could not verify the sign-in session.', 503);
+  }
+  try {
+    const supabase = createClient(supabaseUrl, supabaseKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const { data, error } = await supabase.auth.getUser(token);
+    if (error || !data.user || data.user.role === 'anon' || data.user.is_anonymous) {
+      return unauthorized();
+    }
+  } catch {
+    return unauthorized();
+  }
+
+  // Gate — the key. Absent secret ⇒ the engine is not configured,
+  // and that is the whole answer. No call is attempted, and the
+  // listener falls back to Rex's automatic side.
+  const apiKey = API_KEY_ENVS.map((n) => Deno.env.get(n)).find(Boolean);
+  if (!apiKey) {
+    return fail(
+      'engine_not_configured',
+      'Rex engine is not configured: the GEMINI_API_KEY back-end ' +
+        'secret has not been set yet. That is one secret set in ' +
+        'Supabase after Flip\'s secure entry.',
+      503,
+    );
+  }
+  const model = Deno.env.get(MODEL_ENV) || DEFAULT_MODEL;
+
+  // Request shape: { question: string, context?: string }
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return fail('bad_request', 'Request body must be JSON.', 400);
+  }
+  const questionRaw =
+    body !== null && typeof body === 'object'
+      ? (body as { question?: unknown }).question
+      : undefined;
+  if (typeof questionRaw !== 'string' || questionRaw.trim().length === 0) {
+    return fail(
+      'bad_request',
+      'Request body must carry a non-empty string "question".',
+      400,
+    );
+  }
+  const question = questionRaw.trim().slice(0, MAX_QUESTION_CHARS);
+  const contextRaw =
+    body !== null && typeof body === 'object'
+      ? (body as { context?: unknown }).context
+      : undefined;
+  const context =
+    typeof contextRaw === 'string'
+      ? contextRaw.trim().slice(0, MAX_CONTEXT_CHARS)
+      : '';
+
+  const userText = context
+    ? `Context Rex has in front of him:\n${context}\n\nFlip asks: ${question}`
+    : question;
+
+  // The one real call this lane exists to make — with a model
+  // chain (added Dec 28, 2026, after Flip's first Hub questions
+  // hit a Gemini 503 and two >60s stalls): try the primary
+  // model, then the lighter backup, per-attempt timeout 20s so
+  // the whole chain stays inside the listener's 60s patience.
+  // A Gemini stumble must degrade to the backup model, never
+  // to silence: only when every model fails does the listener
+  // fall back to Rex's automatic side.
+  const MODEL_CHAIN = [...new Set([model, 'gemini-3.5-flash-lite'])];
+  const ATTEMPT_TIMEOUT_MS = 20000;
+  let payload: unknown;
+  let answeredModel = model;
+  let lastError = 'Gemini could not be reached.';
+  let gotPayload = false;
+  for (const candidate of MODEL_CHAIN) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ATTEMPT_TIMEOUT_MS);
+    try {
+      const res = await fetch(
+        `${GEMINI_HOST}/v1beta/models/${candidate}:generateContent`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: REX_BRIEFING }] },
+            contents: [{ role: 'user', parts: [{ text: userText }] }],
+            generationConfig: { maxOutputTokens: 400, temperature: 0.4 },
+          }),
+          signal: controller.signal,
+        },
+      );
+      if (res.ok) {
+        payload = await res.json();
+        answeredModel = candidate;
+        gotPayload = true;
+        break;
+      }
+      lastError = `Gemini answered HTTP ${res.status}.`;
+      // Retry down the chain on overload / rate-limit / a model
+      // that is gone for this key; anything else (bad key, bad
+      // request) is a real error — do not mask it.
+      if (!(res.status === 404 || res.status === 429 || res.status >= 500)) {
+        return fail('provider_error', lastError, 502);
+      }
+    } catch {
+      lastError = 'Gemini could not be reached.';
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  if (!gotPayload) {
+    return fail('provider_error', lastError, 502);
+  }
+
+  // Response mapping: candidates[0].content.parts[].text, joined.
+  const candidates =
+    payload !== null &&
+    typeof payload === 'object' &&
+    Array.isArray((payload as { candidates?: unknown }).candidates)
+      ? ((payload as { candidates: unknown[] }).candidates as unknown[])
+      : [];
+  let answer = '';
+  if (candidates.length > 0) {
+    const first = candidates[0] as {
+      content?: { parts?: unknown };
+    } | null;
+    const parts =
+      first && Array.isArray(first.content?.parts)
+        ? (first.content.parts as unknown[])
+        : [];
+    answer = parts
+      .map((p) =>
+        p !== null &&
+        typeof p === 'object' &&
+        typeof (p as { text?: unknown }).text === 'string'
+          ? ((p as { text: string }).text as string)
+          : '',
+      )
+      .join('')
+      .trim();
+  }
+  if (!answer) {
+    return fail(
+      'provider_error',
+      'Gemini returned no answer text.',
+      502,
+    );
+  }
+
+  return jsonResponse({ configured: true, answer, model: answeredModel }, 200);
+});
