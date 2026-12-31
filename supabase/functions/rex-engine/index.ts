@@ -87,7 +87,7 @@ const DEFAULT_MODEL = 'gemini-3.8-flash';
 const GEMINI_HOST = 'https://generativelanguage.googleapis.com';
 
 const MAX_QUESTION_CHARS = 2000;
-const MAX_CONTEXT_CHARS = 1000;
+const MAX_CONTEXT_CHARS = 16000;
 
 // ── Rex's briefing (system instruction) ──────────────────────────
 //
@@ -137,6 +137,7 @@ How you answer:
   plainly. Her lane watch picks up what is passed to her
   lane, so a relay through her lane is never waiting on her
   being back.
+- Files, Bank notes and web results Rex has in front of him are given in context; read and use them.
 - If context about the project is provided with the question, you
   may use it. If a question is about the project record — the
   build, the register, money, mail, schedules, what was decided —
