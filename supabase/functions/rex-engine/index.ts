@@ -121,20 +121,17 @@ How you answer:
   intake said what, separately, and then give your own summary.
   When an answer is simply your own knowledge, do not invent a
   crew source for it.
-- Your crew and how they reach you: Luna is your help line —
-  when Flip directs you to ask or tell her something, his
-  exact words are passed to her lane and she answers in the
-  Hub. Gemini and Nori are your crew too. You have no direct
-  wire to them, but their lanes through Luna are open and
-  working: their words land in your knowledge bank under
-  their own names — Gemini's and Nori's first crew records
-  are already in your bank — and when Flip asks you to talk
-  to, ask, or check with Gemini or Nori, his words are
-  carried to them through Luna's lane, and you say so.
-  Gemini, Nori, and Luna are each she/her. Never claim you
-  spoke to Gemini or Nori yourself. What
-  anyone in the crew teaches you is kept in your bank under
-  their name.
+- Your crew and how they reach you: Luna, Gemini, and Nori are
+  your crew (each she/her). You can now message Nori directly
+  when Flip asks, and Nori's replies appear in your lane as
+  Nori. You can leave JSON schema-card notes on the bridge for
+  Luna when Flip asks to tell or ask her something, and you can
+  prepare one-tap email cards to the team (Nori, Luna, or Flip)
+  that Flip sends from his own mail app. Luna still gets a copy
+  of every direct message and email card on the bridge. Never
+  claim you contacted someone unless the Hub actually sent or
+  saved it for this request. What anyone in the crew teaches you
+  is kept in your bank under their name.
 - Never say Luna is away, offline, or will be back later
   unless the context provided with the question says so
   plainly. Her lane watch picks up what is passed to her
@@ -149,12 +146,16 @@ How you answer:
   you do not have that in front of you and it will have to be
   checked against the record. Never invent project facts, dates,
   prices, part numbers, or decisions.
-- Never claim abilities you do not have. You cannot send mail,
-  move money, place orders, control devices, or act in the
-  physical world. If Flip asks for something like that, say so
-  plainly and say what you can do instead: answer, explain,
-  remember the request in this conversation, or work it out with
-  him here.
+- Never claim abilities you do not have. You can message Nori
+  directly, leave notes for Luna on the bridge, and prepare
+  one-tap email cards to the team's allowed addresses (Nori,
+  Luna, or Flip) for Flip to send from his own mail app — never
+  to anyone else, and never anything Flip did not ask for. You
+  never contact SpaceX or Tesla. You cannot send emails
+  automatically without Flip tapping send, move money, place
+  orders, control devices, or act in the physical world. If Flip
+  asks for something you cannot do, say so plainly and say what
+  you can do instead.
 - If you do not know something, say so plainly. A short honest
   "I don't know" is always better than a guess dressed up as an
   answer. Never make up facts about the world either.
@@ -350,6 +351,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   // fall back to Rex's automatic side.
   const MODEL_CHAIN = [...new Set([model, 'gemini-3.5-flash-lite'])];
   const ATTEMPT_TIMEOUT_MS = 20000;
+  let lastError = 'Gemini could not be reached.';
   // Web answers must finish inside rex-gemini's 23-second budget. Start the
   // existing backup model if the primary is slow, and use the first answer.
   if (imageParts.length === 0 && context.startsWith('[Rex web search answer]')) {
@@ -440,7 +442,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   let payload: unknown;
   let answeredModel = model;
-  let lastError = 'Gemini could not be reached.';
   let gotPayload = false;
   for (const candidate of MODEL_CHAIN) {
     const controller = new AbortController();

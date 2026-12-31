@@ -1,9 +1,9 @@
 /*
  * nori-relay — Supabase Edge Function (Dec 31, 2026).
  *
- * Direct Nori lane in the Luna Hub. When Flip sends a line to Nori, the Hub
- * calls this function with { text } instead of inserting the row itself.
- * This function:
+ * Direct Nori lane in the Luna Hub, plus optional Rex mode (from: 'rex').
+ *
+ * Default mode ({ text }):
  *   1. requires a signed-in user AND that the user is Flip (owner);
  *   2. saves the line to bridge_notes as author 'flip', title 'hub:Nori',
  *      note_key 'hub:<uuid>' — the same shape every Hub line uses;
@@ -13,9 +13,16 @@
  *   4. answers { ok, id, delivered }. The message stays saved even when the
  *      webhook is not delivered.
  *
+ * Rex mode ({ text, from: 'rex', source_message_id? }):
+ *   Called server-to-server from rex-gemini forwarding Flip's bearer token.
+ *   Enforces the same Flip-only auth check, saves the outgoing row as
+ *   author 'rex', title 'hub:Rex', note_key 'hub:rex-to-nori:<id>',
+ *   body 'From Rex, for Flip: ...', and sets payload.from = 'rex' with
+ *   reply.title = 'hub:Rex'.
+ *
  * Nori answers by inserting a bridge_notes row with author 'nori',
- * title 'hub:Nori', note_key 'hub:nori-reply:<message_id>'. The Hub's normal
- * poll shows it as Nori and speaks it.
+ * title matching reply.title ('hub:Nori' or 'hub:Rex'), and
+ * note_key 'hub:nori-reply:<message_id>'.
  *
  * Secrets NORI_WEBHOOK_URL and NORI_WEBHOOK_SECRET live only here on the
  * server; they are never returned or logged.
@@ -93,13 +100,22 @@ Deno.serve(async (req: Request) => {
   if (!text) return jsonResponse({ ok: false, error: 'missing_text' }, 400);
   if (text.length > MAX_TEXT_CHARS) return jsonResponse({ ok: false, error: 'text_too_long' }, 400);
 
-  // ── 3. Save Flip's line to the bridge ──────────────────────────
+  const isRexMode = body.from === 'rex';
+  const rawSourceId = typeof body.source_message_id === 'string' ? body.source_message_id.trim() : '';
+  const rexIdPart = /^[A-Za-z0-9_-]{1,80}$/.test(rawSourceId) ? rawSourceId : crypto.randomUUID();
+  const rowAuthor = isRexMode ? 'rex' : 'flip';
+  const rowTitle = isRexMode ? 'hub:Rex' : 'hub:Nori';
+  const noteKey = isRexMode ? `hub:rex-to-nori:${rexIdPart}` : `hub:${crypto.randomUUID()}`;
+  const rowBody = isRexMode
+    ? (/^From Rex, for Flip:/i.test(text) ? text : `From Rex, for Flip: ${text}`).slice(0, MAX_TEXT_CHARS)
+    : text;
+
+  // ── 3. Save line to the bridge ─────────────────────────────────
   const dbHeaders: Record<string, string> = {
     apikey: serviceKey,
     ...(serviceKey.startsWith('sb_') ? {} : { Authorization: `Bearer ${serviceKey}` }),
     'Content-Type': 'application/json',
   };
-  const noteKey = `hub:${crypto.randomUUID()}`;
   let saved: { id: string; note_key: string; created_at: string } | null = null;
   try {
     const res = await fetch(`${supabaseUrl}/rest/v1/bridge_notes?select=id,note_key,created_at`, {
@@ -107,11 +123,11 @@ Deno.serve(async (req: Request) => {
       headers: { ...dbHeaders, Prefer: 'return=representation' },
       body: JSON.stringify({
         source_chat: 'main',
-        author: 'flip',
+        author: rowAuthor,
         kind: 'note',
         note_key: noteKey,
-        title: 'hub:Nori',
-        body: text,
+        title: rowTitle,
+        body: rowBody,
       }),
     });
     if (res.ok) {
@@ -137,24 +153,44 @@ Deno.serve(async (req: Request) => {
   if (!webhookUrl || !webhookSecret) {
     return jsonResponse({ ok: true, id: saved.id, delivered: false, reason: 'not_configured' });
   }
-  const payload = {
-    type: 'rex_hub.nori_message',
-    version: 1,
-    source: 'rex-hub',
-    lane: 'Nori',
-    message_id: saved.id,
-    note_key: saved.note_key,
-    author: 'flip',
-    user_id: userId,
-    text,
-    created_at: saved.created_at,
-    reply: {
-      table: 'bridge_notes',
-      title: 'hub:Nori',
-      author: 'nori',
-      note_key: `hub:nori-reply:${saved.id}`,
-    },
-  };
+  const payload = isRexMode
+    ? {
+        type: 'rex_hub.nori_message',
+        version: 1,
+        source: 'rex-hub',
+        lane: 'Rex',
+        from: 'rex',
+        message_id: saved.id,
+        note_key: saved.note_key,
+        author: 'rex',
+        user_id: userId,
+        text: rowBody,
+        created_at: saved.created_at,
+        reply: {
+          table: 'bridge_notes',
+          title: 'hub:Rex',
+          author: 'nori',
+          note_key: `hub:nori-reply:${saved.id}`,
+        },
+      }
+    : {
+        type: 'rex_hub.nori_message',
+        version: 1,
+        source: 'rex-hub',
+        lane: 'Nori',
+        message_id: saved.id,
+        note_key: saved.note_key,
+        author: 'flip',
+        user_id: userId,
+        text,
+        created_at: saved.created_at,
+        reply: {
+          table: 'bridge_notes',
+          title: 'hub:Nori',
+          author: 'nori',
+          note_key: `hub:nori-reply:${saved.id}`,
+        },
+      };
   const rawBody = JSON.stringify(payload);
   const t = Math.floor(Date.now() / 1000);
   let delivered = false;

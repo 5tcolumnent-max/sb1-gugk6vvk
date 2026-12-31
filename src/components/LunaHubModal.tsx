@@ -23,6 +23,8 @@ import RexMediaInset from './RexMediaInset';
 import { OpenMicYield } from '../lib/openMicYield';
 import { awaitingRexReply, rexFaceState } from '../lib/rexFace';
 import { REX_FACE_COLORS } from '../lib/rexFace';
+import { parseRexCards, type RexCard } from '../lib/rexCards';
+import RexCardView from './RexCard';
 
 const LUNA_LANES = [
   { name: 'Flip', detail: 'Owner. Reads every lane.', initial: 'F', badge: 'bg-zinc-700 text-white border-zinc-400', icon: null, active: false },
@@ -89,7 +91,7 @@ const LANE_AVATARS: Record<string, { src: string; path: string; position: string
   Gemini: { src: assetUrl('assets/luna-team-banner.webp'), path: 'assets/luna-team-banner.webp', position: '97% 50%' },
 };
 
-type HubMessage = { speaker: string; text: string; to?: string; id?: string; createdAt?: string; localId?: string };
+type HubMessage = { speaker: string; text: string; to?: string; id?: string; createdAt?: string; localId?: string; cards?: RexCard[] };
 
 // Rex's face stops "thinking" when his reply arrives, or when the request
 // fails or reaches the 25-second limit. A local key ties the pending line
@@ -133,6 +135,19 @@ function hubLaneFromTitle(title: string): string {
 function hubRowToMessage(row: HubRow): HubMessage {
   const lane = hubLaneFromTitle(row.title);
   if (row.author === 'flip') return { speaker: 'Flip', text: row.body, to: lane, id: row.id, createdAt: row.created_at };
+  if (row.author === 'nori' || (row.note_key ?? '').startsWith('hub:nori-reply:')) {
+    return { speaker: 'Nori', text: row.body, id: row.id, createdAt: row.created_at };
+  }
+  if (lane === 'Rex') {
+    const parsed = parseRexCards(row.body);
+    return {
+      speaker: 'Rex',
+      text: parsed.text || row.body,
+      id: row.id,
+      createdAt: row.created_at,
+      ...(parsed.cards.length ? { cards: parsed.cards } : {}),
+    };
+  }
   return { speaker: lane, text: row.body, id: row.id, createdAt: row.created_at };
 }
 
@@ -499,6 +514,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   // send ends it; otherwise it times out with a saved-on-the-bridge note.
   const [noriWaits, setNoriWaits] = useState<{ id: number; since: number; timedOut: boolean }[]>([]);
   const [noriNotice, setNoriNotice] = useState<string | null>(null);
+  const [dismissedFaceCardId, setDismissedFaceCardId] = useState<string | null>(null);
   const noriWaitSeq = useRef(0);
   const noteNoriSend = () => {
     noriWaitSeq.current += 1;
@@ -1274,23 +1290,32 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
                 {avatar && (<img src={avatar.src} alt={SPEAKER_AVATAR_ALT[msg.speaker] || `${msg.speaker} avatar`} onError={assetFallback(avatar.path)} style={{ objectPosition: avatar.position }} className={`absolute inset-0 ${lg ? 'h-12 w-12' : 'h-9 w-9'} rounded-full object-cover`} />)}
                 {msg.speaker === 'Luna' && <Moon className={`absolute -bottom-1 -right-1 ${lg ? 'h-4 w-4' : 'h-3.5 w-3.5'} rounded-full bg-blue-900 text-sky-300 border border-sky-300/60`} />}
               </span>
-              <button
-                type="button"
-                onClick={() => speakTracked(msg.text, msg.speaker)}
-                title={speakable ? `Tap to hear ${msg.speaker} speak` : undefined}
-                className={`rounded-2xl rounded-tl-sm ${bubblePad} text-left ${SPEAKER_BUBBLES[msg.speaker] || 'bg-slate-800 text-slate-200'} ${speakable ? 'cursor-pointer' : 'cursor-default'}`}
-              >
-                {msg.speaker === 'Flip' && (visionThumbs[msg.id ?? ''] || visionThumbs[msg.localId ?? '']) && (
-                  <img
-                    src={visionThumbs[msg.id ?? ''] || visionThumbs[msg.localId ?? '']}
-                    alt="Photo captured from Rex's eye"
-                    className="mb-1.5 block h-20 w-20 rounded-lg border border-orange-500/40 object-cover"
-                  />
+              <div className="min-w-0 flex-1 space-y-2">
+                <button
+                  type="button"
+                  onClick={() => speakTracked(msg.text, msg.speaker)}
+                  title={speakable ? `Tap to hear ${msg.speaker} speak` : undefined}
+                  className={`rounded-2xl rounded-tl-sm ${bubblePad} text-left ${SPEAKER_BUBBLES[msg.speaker] || 'bg-slate-800 text-slate-200'} ${speakable ? 'cursor-pointer' : 'cursor-default'}`}
+                >
+                  {msg.speaker === 'Flip' && (visionThumbs[msg.id ?? ''] || visionThumbs[msg.localId ?? '']) && (
+                    <img
+                      src={visionThumbs[msg.id ?? ''] || visionThumbs[msg.localId ?? '']}
+                      alt="Photo captured from Rex's eye"
+                      className="mb-1.5 block h-20 w-20 rounded-lg border border-orange-500/40 object-cover"
+                    />
+                  )}
+                  {msg.text}
+                  {msg.to && <span className="ml-2 text-xs opacity-60">to {msg.to}</span>}
+                  {speakable && <Volume2 className={`${lg ? 'h-4 w-4' : 'h-3.5 w-3.5'} ml-2 inline opacity-60`} />}
+                </button>
+                {msg.cards && msg.cards.length > 0 && (
+                  <div className="space-y-1.5">
+                    {msg.cards.map((card, ci) => (
+                      <RexCardView key={ci} card={card} />
+                    ))}
+                  </div>
                 )}
-                {msg.text}
-                {msg.to && <span className="ml-2 text-xs opacity-60">to {msg.to}</span>}
-                {speakable && <Volume2 className={`${lg ? 'h-4 w-4' : 'h-3.5 w-3.5'} ml-2 inline opacity-60`} />}
-              </button>
+              </div>
             </li>
           );
         })}
@@ -1415,6 +1440,15 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     awaitingRexReply: Boolean(rexKey && !rexCleared[rexKey]),
   });
   const visibleRexNotice = rexNotice && !rexReplyArrived(messages, rexNotice.key) ? rexNotice.text : null;
+  const latestRexCardMsg = [...messages]
+    .reverse()
+    .find((m) => m.speaker === 'Rex' && m.cards && m.cards.length > 0);
+  const showFaceCards = Boolean(
+    latestRexCardMsg &&
+      latestRexCardMsg.cards &&
+      latestRexCardMsg.cards.length > 0 &&
+      (latestRexCardMsg.id ?? latestRexCardMsg.text) !== dismissedFaceCardId,
+  );
   const selectedLunaWait = lunaWaits.find((w) => w.lane === selected) ?? null;
 
 
@@ -1643,6 +1677,25 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
               bottom bar, below the face, the eye toggle and the mic
               emblem, so typing face-to-face with Rex never covers
               any of them. */}
+          {showFaceCards && latestRexCardMsg?.cards && (
+            <div className="flex-none max-h-44 overflow-y-auto border-t border-slate-800/80 bg-slate-950/90 px-4 py-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wide text-orange-300">
+                  From Rex
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDismissedFaceCardId(latestRexCardMsg.id ?? latestRexCardMsg.text)}
+                  className="text-[11px] text-slate-400 hover:text-slate-200 transition-colors"
+                >
+                  Dismiss
+                </button>
+              </div>
+              {latestRexCardMsg.cards.map((card, ci) => (
+                <RexCardView key={ci} card={card} compact />
+              ))}
+            </div>
+          )}
           <div className="flex flex-none flex-col gap-2 border-t border-slate-800 px-4 py-3">
             {(visionNotice || visibleRexNotice || hubSendError || selectedLunaWait || noriThinking || noriTimedOut || noriNotice) && (
               <div className="space-y-0.5 text-center" role="status" aria-live="polite">

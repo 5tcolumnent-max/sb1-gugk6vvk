@@ -1,3 +1,4 @@
+import { stripRexCards } from './rexCards';
 /**
  * rexNotify.ts — front-end half of the Rex notification path (STAGED DRAFT).
  *
@@ -178,9 +179,11 @@ export function startRexNotifyWatcher(opts: {
     if (!fresh.length) return;
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
       const latest = fresh[0];
-      const lane = latest.title.startsWith('hub:') ? latest.title.slice(4) : 'Luna';
+      const lane = latest.author === 'nori'
+        ? 'Nori'
+        : (latest.title.startsWith('hub:') ? latest.title.slice(4) : 'Luna');
       new Notification(lane, {
-        body: latest.body.slice(0, 120),
+        body: (stripRexCards(latest.body) || latest.body).slice(0, 120),
         icon: `${import.meta.env.BASE_URL}assets/rex-paw.svg`,
         tag: 'rex-notify',
       });

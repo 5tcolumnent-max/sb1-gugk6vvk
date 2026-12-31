@@ -128,10 +128,13 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ ok: true, sent: 0, skipped: 'own_message' });
   }
 
-  const lane = row.title.startsWith('hub:') ? row.title.slice(4) || 'Luna' : 'Luna';
+  const lane = row.author === 'nori'
+    ? 'Nori'
+    : (row.title.startsWith('hub:') ? row.title.slice(4) || 'Luna' : 'Luna');
+  const cleanBody = row.body.replace(/```rex-card[\s\S]*?```/gi, '').replace(/\s+/g, ' ').trim();
   const payload: PushPayload = {
     title: lane,
-    body: row.body.slice(0, 120),
+    body: (cleanBody || row.body).slice(0, 120),
     url: `/?action=open-hub&hubmsg=${row.id}`,
   };
 

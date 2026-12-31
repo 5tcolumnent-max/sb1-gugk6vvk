@@ -132,6 +132,144 @@ function isPublicHttpUrl(value: string): boolean {
 
 const REX_WEB_REQUEST = '[Rex web search answer]';
 
+// ── Direct contact, allowlist email, SpaceX/Tesla guard, and cards (Dec 31, 2026) ──
+const ALLOWED_EMAIL_RECIPIENTS = [
+  { name: 'Nori', email: 'flip.mos215@mail.grokbot.com' },
+  { name: 'Luna', email: 'LUNA-7342@muse.ai' },
+  { name: 'Flip', email: '5tcolumnent@gmail.com' },
+] as const;
+
+type AllowedRecipient = (typeof ALLOWED_EMAIL_RECIPIENTS)[number];
+
+type RexCard =
+  | { v: 1; type: 'link'; label: string; url: string }
+  | { v: 1; type: 'email'; to: string; subject: string; body: string; url: string };
+
+const REX_CARD_BLOCK_RE = /\`\`\`rex-card\b[\s\S]*?\`\`\`/gi;
+
+function stripRexCards(text: string): string {
+  return (text ?? '').replace(REX_CARD_BLOCK_RE, '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function appendRexCard(text: string, card: RexCard): string {
+  return `${text.trim()}\n\n\`\`\`rex-card\n${JSON.stringify(card)}\n\`\`\``;
+}
+
+function findAllowedEmail(raw: string): AllowedRecipient | null {
+  const cleaned = raw.trim().replace(/^[<("']+|[>)"'.,;:!?]+$/g, '');
+  if (!cleaned || /[,;\s]/.test(cleaned)) return null;
+  const lower = cleaned.toLowerCase();
+  return ALLOWED_EMAIL_RECIPIENTS.find((r) => r.email.toLowerCase() === lower) ?? null;
+}
+
+function buildMailtoUrl(to: string, subject: string, body: string): string {
+  const allowed = findAllowedEmail(to);
+  if (!allowed) throw new Error('disallowed_email_recipient');
+  const params = new URLSearchParams();
+  if (subject.trim()) params.set('subject', subject.trim().slice(0, 180));
+  if (body.trim()) params.set('body', body.trim().slice(0, 2000));
+  const qs = params.toString();
+  return qs ? `mailto:${allowed.email}?${qs}` : `mailto:${allowed.email}`;
+}
+
+function mentionsBlockedOrg(text: string): boolean {
+  const t = text ?? '';
+  return /\b(?:space\s*x|tesla)\b/i.test(t) || /(?:^|[@./\s])(?:[a-z0-9-]+\.)*(?:spacex|tesla)\.[a-z]{2,}\b/i.test(t);
+}
+
+const CONTACT_NEGATION_RE =
+  /\b(?:don'?t|do\s+not|never|stop|cancel|no\s+need\s+to|shouldn'?t|not\s+going\s+to|please\s+don'?t)\s+(?:e-?mail|message|tell|ask|contact|ping|notify|reach\s+out\s+to|get\s+in\s+touch\s+with|leave\s+(?:a\s+)?note\s+for|send\b)/i;
+
+const EMAIL_INTENT_RE =
+  /\b(?:e-?mail|send\s+(?:an?\s+)?e-?mail(?:\s+to)?)\b/i;
+
+const NORI_DIRECT_RE =
+  /\b(?:tell|ask|message|contact|ping|notify|reach\s+out\s+to|get\s+in\s+touch\s+with|send\s+(?:a\s+)?(?:message|note)\s+to)\s+nori\b/i;
+
+const LUNA_BRIDGE_RE =
+  /\b(?:tell|ask|message|contact|leave\s+(?:a\s+)?note\s+for|reach\s+out\s+to|get\s+in\s+touch\s+with|send\s+(?:a\s+)?(?:message|note)\s+to)\s+luna\b/i;
+
+const EMAIL_ADDR_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+
+type RexContactIntent =
+  | { kind: 'nori_direct'; rawMessage: string }
+  | { kind: 'luna_bridge'; rawMessage: string }
+  | { kind: 'email'; targetName: 'nori' | 'luna' | 'flip' | null; explicitEmails: string[]; rawMessage: string };
+
+function extractTrailingMessage(text: string, afterIndex: number): string {
+  let tail = text.slice(afterIndex).trim();
+  tail = tail.replace(/^[,:;\-—]+\s*/, '');
+  tail = tail.replace(/^(?:and\s+(?:tell|ask|say|let\s+(?:her|him|them)\s+know)\s+|saying\s+|that\s+|to\s+|about\s+)/i, '').trim();
+  tail = tail.replace(/\b(?:over(?:\s+and\s+out)?)[.!?\s]*$/i, '').trim();
+  return tail;
+}
+
+function hasConcreteMessage(raw: string): boolean {
+  const cleaned = raw.replace(/[^a-zA-Z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return false;
+  const words = cleaned.split(' ').filter(Boolean);
+  if (words.length < 2) return false;
+  if (/^(?:it|this|that|about it|about this|about that|right now|please|for me|for us|asap)$/i.test(cleaned)) return false;
+  return true;
+}
+
+function detectRexContactIntent(text: string): RexContactIntent | null {
+  const t = (text ?? '').trim();
+  if (!t || CONTACT_NEGATION_RE.test(t)) return null;
+
+  const emailMatch = EMAIL_INTENT_RE.exec(t);
+  if (emailMatch) {
+    const explicitEmails = [...new Set((t.match(EMAIL_ADDR_RE) ?? []).map((e) => e.trim()))];
+    const afterVerb = t.slice(emailMatch.index + emailMatch[0].length);
+    const nameMatch = /^\s*(?:to\s+)?(nori|luna|flip|me|myself)\b/i.exec(afterVerb);
+    let targetName: 'nori' | 'luna' | 'flip' | null = null;
+    let tailStart = emailMatch.index + emailMatch[0].length;
+    if (nameMatch) {
+      const n = nameMatch[1].toLowerCase();
+      targetName = n === 'nori' ? 'nori' : n === 'luna' ? 'luna' : 'flip';
+      tailStart = emailMatch.index + emailMatch[0].length + nameMatch[0].length;
+    } else if (explicitEmails.length) {
+      const idx = t.indexOf(explicitEmails[0]);
+      if (idx >= 0) tailStart = idx + explicitEmails[0].length;
+    }
+    return {
+      kind: 'email',
+      targetName,
+      explicitEmails,
+      rawMessage: extractTrailingMessage(t, tailStart),
+    };
+  }
+
+  const noriMatch = NORI_DIRECT_RE.exec(t);
+  if (noriMatch) {
+    return {
+      kind: 'nori_direct',
+      rawMessage: extractTrailingMessage(t, noriMatch.index + noriMatch[0].length),
+    };
+  }
+
+  const lunaMatch = LUNA_BRIDGE_RE.exec(t);
+  if (lunaMatch) {
+    return {
+      kind: 'luna_bridge',
+      rawMessage: extractTrailingMessage(t, lunaMatch.index + lunaMatch[0].length),
+    };
+  }
+
+  return null;
+}
+
+const LINK_CARD_REQUEST_RE =
+  /\b(?:sign[\s-]?in|log[\s-]?in|login|signin|link|url|website|site|page|portal|open)\b/i;
+
+function isNoriReplyRow(r: { author?: string | null; note_key?: string | null }): boolean {
+  return r.author === 'nori' || (r.note_key ?? '').startsWith('hub:nori-reply:');
+}
+
+function isRexToNoriRow(r: { note_key?: string | null }): boolean {
+  return (r.note_key ?? '').startsWith('hub:rex-to-nori:');
+}
+
 function clip(text: string, max: number): string {
   if (text.length <= max) return text;
   return text.slice(0, Math.max(0, max - 1)).trimEnd() + '…';
@@ -390,6 +528,11 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
         questions.push(String(r.id));
         continue;
       }
+      // Nori's replies and Rex's outgoing relay rows in hub:Rex are not answers
+      // to an unrelated Flip prompt, so never let them suppress Rex's reply.
+      if (isNoriReplyRow(r) || isRexToNoriRow(r)) {
+        continue;
+      }
       const owner = owners.get(r.note_key);
       if (owner) {
         answered.add(String(owner.id));
@@ -515,9 +658,351 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
     }
   }
 
+  // ── Direct contact & allowlist email cards for Rex (Flip only) ──
+  if (isRex && !visionMode && userId === FLIP_USER_ID) {
+    const contactIntent = detectRexContactIntent(message.body ?? '');
+    if (contactIntent) {
+      const replyAndExit = async (text: string, extra?: Record<string, unknown>): Promise<Response> => {
+        if (await findExistingReply()) {
+          return jsonResponse({ ok: true, skipped: 'already_answered' });
+        }
+        const ins = await insertReply(text);
+        if (ins.outcome === 'failed') {
+          return jsonResponse({ ok: false, error: 'reply_insert_failed' }, 502);
+        }
+        if (ins.outcome === 'duplicate') {
+          return jsonResponse({ ok: true, skipped: 'already_answered' });
+        }
+        await pushReply(ins.id);
+        return jsonResponse({ ok: true, replied: true, contact: contactIntent.kind, ...(extra ?? {}) });
+      };
+
+      const BLOCKED_ORG_REFUSAL =
+        "I can't contact SpaceX or Tesla, or prepare a message asking anyone to contact them. Over.";
+      const ALLOWLIST_REFUSAL =
+        "I can only prepare emails to the team's allowed addresses: Nori (flip.mos215@mail.grokbot.com), Luna (LUNA-7342@muse.ai), or Flip (5tcolumnent@gmail.com). Over.";
+
+      if (mentionsBlockedOrg(message.body ?? '')) {
+        return await replyAndExit(BLOCKED_ORG_REFUSAL, { refused: 'blocked_org' });
+      }
+
+      const loadRecentRexText = async (): Promise<string> => {
+        try {
+          const res = await fetch(
+            `${supabaseUrl}/rest/v1/bridge_notes?title=eq.${encodeURIComponent(REX_TITLE)}&note_key=like.hub:*` +
+              `&created_at=lt.${encodeURIComponent(message.created_at)}&select=author,note_key,body,created_at&order=created_at.desc&limit=8`,
+            { headers: dbHeaders, signal: AbortSignal.timeout(3_000) },
+          );
+          if (!res.ok) return '';
+          const rows = ((await res.json()) as BridgeRow[]).reverse();
+          return rows
+            .map((r) => {
+              const who = r.author === 'flip' ? 'Flip' : (isNoriReplyRow(r) ? 'Nori' : 'Rex');
+              const clean = compact(stripRexCards(r.body ?? '')).slice(0, 400);
+              return clean ? `${who}: ${clean}` : '';
+            })
+            .filter(Boolean)
+            .join('\n');
+        } catch {
+          return '';
+        }
+      };
+
+      const composeWithGemini = async (prompt: string): Promise<string> => {
+        const key = Deno.env.get('GEMINI_API_KEY') ?? '';
+        if (!key) return '';
+        const modelRaw = (Deno.env.get('GEMINI_MODEL') ?? '').trim();
+        const mdl = /^[A-Za-z0-9._-]+$/.test(modelRaw) ? modelRaw : DEFAULT_MODEL;
+        try {
+          const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/${mdl}:generateContent`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+              body: JSON.stringify({
+                contents: [{ role: 'user', parts: [{ text: prompt }] }],
+                generationConfig: { maxOutputTokens: 300, temperature: 0.3 },
+              }),
+              signal: AbortSignal.timeout(12_000),
+            },
+          );
+          if (!res.ok) return '';
+          const payload = (await res.json()) as {
+            candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[];
+          };
+          return (payload.candidates?.[0]?.content?.parts ?? [])
+            .filter((p) => !p.thought && typeof p.text === 'string')
+            .map((p) => p.text as string)
+            .join('')
+            .trim();
+        } catch {
+          return '';
+        }
+      };
+
+      const insertLunaCopy = async (card: Record<string, unknown>): Promise<boolean> => {
+        try {
+          const copyBody = '```json\n' + JSON.stringify(card, null, 2) + '\n```';
+          const res = await fetch(`${supabaseUrl}/rest/v1/bridge_notes`, {
+            method: 'POST',
+            headers: { ...dbHeaders, Prefer: 'return=minimal' },
+            body: JSON.stringify({
+              source_chat: 'main',
+              author: 'rex',
+              kind: 'note',
+              note_key: `luna-copy:${message.id}`,
+              title: 'luna-copy:Rex',
+              body: copyBody,
+            }),
+            signal: AbortSignal.timeout(5_000),
+          });
+          return res.ok || res.status === 409;
+        } catch {
+          return false;
+        }
+      };
+
+      // ── A. Direct message to Nori via nori-relay (Rex mode) ──
+      if (contactIntent.kind === 'nori_direct') {
+        let outgoing = contactIntent.rawMessage;
+        if (!hasConcreteMessage(outgoing)) {
+          const recent = await loadRecentRexText();
+          const composed = await composeWithGemini(
+            'Flip asked Rex to contact Nori in the Hub. Write one short, clear plain-text message (1-3 sentences, no markdown, no greeting fluff) from Rex on Flip\'s behalf based on Flip\'s request and recent conversation. Never mention or ask to contact SpaceX or Tesla.\n\n' +
+              'Flip\'s request: ' + (message.body ?? '') + '\n\n' +
+              (recent ? 'Recent Rex conversation:\n' + recent : 'No earlier messages.'),
+          );
+          outgoing = compact(composed) || outgoing || 'Flip asked me to check in with you from the Rex lane.';
+        }
+        outgoing = outgoing.slice(0, 3500);
+        if (mentionsBlockedOrg(outgoing)) {
+          return await replyAndExit(BLOCKED_ORG_REFUSAL, { refused: 'blocked_org' });
+        }
+
+        // D. Luna-in-the-loop copy BEFORE sending; abort if copy fails.
+        const copyOk = await insertLunaCopy({
+          from: 'Rex',
+          to: 'Luna',
+          recipient: 'Nori',
+          channel: 'nori-relay (hub:Rex)',
+          content: outgoing,
+          approval: "approved by Flip's request in the Rex lane",
+          note: "for Luna's record, no reply needed",
+          source_message_id: message.id,
+          created_at: new Date().toISOString(),
+        });
+        if (!copyOk) {
+          return await replyAndExit(
+            "I couldn't save Luna's copy on the bridge, so I didn't send the message to Nori. Try again. Over.",
+            { luna_copy_failed: true },
+          );
+        }
+
+        let delivered = false;
+        let relayOk = false;
+        try {
+          const relayRes = await fetch(`${supabaseUrl}/functions/v1/nori-relay`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              apikey: publishableKey,
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              from: 'rex',
+              text: outgoing,
+              source_message_id: message.id,
+            }),
+            signal: AbortSignal.timeout(12_000),
+          });
+          if (relayRes.ok) {
+            const data = (await relayRes.json()) as { ok?: boolean; delivered?: boolean };
+            relayOk = data?.ok === true;
+            delivered = data?.delivered === true;
+          }
+        } catch {
+          relayOk = false;
+        }
+
+        if (relayOk && delivered) {
+          return await replyAndExit(
+            `Sent to Nori: ${outgoing}. I'll show you Nori's answer here. Over.`,
+            { delivered: true },
+          );
+        }
+        if (relayOk) {
+          return await replyAndExit(
+            `I saved your message for Nori on the bridge, but Nori's direct line couldn't be reached right now. Over.`,
+            { delivered: false },
+          );
+        }
+        return await replyAndExit(
+          "I couldn't reach Nori's direct line right now. Try again in a moment. Over.",
+          { delivered: false },
+        );
+      }
+
+      // ── C1. Leave a JSON schema card for Luna on hub:Luna ──
+      if (contactIntent.kind === 'luna_bridge') {
+        let lunaMsg = contactIntent.rawMessage;
+        if (!hasConcreteMessage(lunaMsg)) {
+          const recent = await loadRecentRexText();
+          const composed = await composeWithGemini(
+            'Flip asked Rex to leave a note for Luna on the bridge. Write one short, clear plain-text message (1-3 sentences, no markdown) from Rex for Flip based on Flip\'s request and recent conversation. Never mention or ask to contact SpaceX or Tesla.\n\n' +
+              'Flip\'s request: ' + (message.body ?? '') + '\n\n' +
+              (recent ? 'Recent Rex conversation:\n' + recent : 'No earlier messages.'),
+          );
+          lunaMsg = compact(composed) || lunaMsg || 'Flip asked me to check in with you from the Rex lane.';
+        }
+        lunaMsg = lunaMsg.slice(0, 3500);
+        if (mentionsBlockedOrg(lunaMsg)) {
+          return await replyAndExit(BLOCKED_ORG_REFUSAL, { refused: 'blocked_org' });
+        }
+
+        const schemaBody = '```json\n' + JSON.stringify(
+          {
+            from: 'Rex',
+            for_flip: true,
+            message: lunaMsg,
+            created_at: new Date().toISOString(),
+          },
+          null,
+          2,
+        ) + '\n```';
+
+        let savedLuna = false;
+        try {
+          const res = await fetch(`${supabaseUrl}/rest/v1/bridge_notes`, {
+            method: 'POST',
+            headers: { ...dbHeaders, Prefer: 'return=minimal' },
+            body: JSON.stringify({
+              source_chat: 'main',
+              author: 'rex',
+              kind: 'note',
+              note_key: `hub:rex-to-luna:${message.id}`,
+              title: 'hub:Luna',
+              body: schemaBody,
+            }),
+            signal: AbortSignal.timeout(5_000),
+          });
+          savedLuna = res.ok || res.status === 409;
+        } catch {
+          savedLuna = false;
+        }
+
+        if (!savedLuna) {
+          return await replyAndExit(
+            "I couldn't save that note for Luna on the bridge right now. Try again. Over.",
+            { saved: false },
+          );
+        }
+        return await replyAndExit(
+          `I left a note for Luna on the bridge: ${lunaMsg}. She'll see it when her side is back. Over.`,
+          { saved: true },
+        );
+      }
+
+      // ── C2. Allowlist-only email card (mailto:) ──
+      if (contactIntent.kind === 'email') {
+        let recipient: AllowedRecipient | null = null;
+        if (contactIntent.explicitEmails.length > 0) {
+          const unique = [...new Set(contactIntent.explicitEmails.map((e) => e.toLowerCase()))];
+          if (unique.length !== 1) {
+            return await replyAndExit(ALLOWLIST_REFUSAL, { refused: 'email_not_allowlisted' });
+          }
+          recipient = findAllowedEmail(unique[0]);
+          if (!recipient) {
+            return await replyAndExit(ALLOWLIST_REFUSAL, { refused: 'email_not_allowlisted' });
+          }
+        } else if (contactIntent.targetName) {
+          const map: Record<'nori' | 'luna' | 'flip', string> = {
+            nori: 'flip.mos215@mail.grokbot.com',
+            luna: 'LUNA-7342@muse.ai',
+            flip: '5tcolumnent@gmail.com',
+          };
+          recipient = findAllowedEmail(map[contactIntent.targetName]);
+        }
+
+        if (!recipient) {
+          return await replyAndExit(ALLOWLIST_REFUSAL, { refused: 'email_not_allowlisted' });
+        }
+
+        let emailContent = contactIntent.rawMessage;
+        let subject = `Message from Flip via Rex`;
+        if (!hasConcreteMessage(emailContent)) {
+          const recent = await loadRecentRexText();
+          const composed = await composeWithGemini(
+            `Flip asked Rex to prepare an email to ${recipient.name}. Respond in two lines:\nSubject: <short subject, max 80 chars>\nBody: <1-3 concise plain-text sentences, no markdown>\nNever mention or ask to contact SpaceX or Tesla.\n\nFlip's request: ` +
+              (message.body ?? '') + '\n\n' +
+              (recent ? 'Recent Rex conversation:\n' + recent : 'No earlier messages.'),
+          );
+          const subjMatch = /(?:^|\n)Subject:\s*(.+)/i.exec(composed);
+          const bodyMatch = /(?:^|\n)Body:\s*([\s\S]+)$/i.exec(composed);
+          if (subjMatch?.[1]?.trim()) subject = compact(subjMatch[1]).slice(0, 120);
+          emailContent = compact(bodyMatch ? bodyMatch[1] : composed) || 'Checking in from Flip via Rex.';
+        } else {
+          const shortWords = compact(emailContent).split(' ').slice(0, 8).join(' ');
+          subject = `Flip via Rex: ${clip(shortWords, 60)}`;
+        }
+
+        const finalBody = recipient.email.toLowerCase() === 'luna-7342@muse.ai'
+          ? '```json\n' + JSON.stringify(
+              {
+                from: 'Rex',
+                to: 'Luna',
+                for_flip: true,
+                message: emailContent,
+                created_at: new Date().toISOString(),
+              },
+              null,
+              2,
+            ) + '\n```'
+          : emailContent;
+
+        if (mentionsBlockedOrg(subject + '\n' + finalBody)) {
+          return await replyAndExit(BLOCKED_ORG_REFUSAL, { refused: 'blocked_org' });
+        }
+
+        // D. Luna-in-the-loop copy BEFORE returning the email card.
+        const copyOk = await insertLunaCopy({
+          from: 'Rex',
+          to: 'Luna',
+          recipient: `${recipient.name} <${recipient.email}>`,
+          channel: 'email_card (mailto)',
+          subject,
+          content: finalBody,
+          approval: "approved by Flip's request in the Rex lane",
+          note: "for Luna's record, no reply needed",
+          source_message_id: message.id,
+          created_at: new Date().toISOString(),
+        });
+        if (!copyOk) {
+          return await replyAndExit(
+            "I couldn't save Luna's copy on the bridge, so I didn't prepare the email card. Try again. Over.",
+            { luna_copy_failed: true },
+          );
+        }
+
+        const mailtoUrl = buildMailtoUrl(recipient.email, subject, finalBody);
+        const card: RexCard = {
+          v: 1,
+          type: 'email',
+          to: recipient.email,
+          subject,
+          body: finalBody,
+          url: mailtoUrl,
+        };
+        const spoken =
+          `I prepared an email to ${recipient.name} at ${recipient.email}. Tap Open in my mail to send it from your mail app. Over.`;
+        return await replyAndExit(appendRexCard(spoken, card), { email_to: recipient.email });
+      }
+    }
+  }
+
   // ── Web lookup and page reading for Rex ─────────────────────────
   // Runs alongside loading conversation, Bank, files, and knowledge.
   // Skipped for visual camera commands (teach / recognize).
+  const webResultLinks: { title: string; url: string }[] = [];
   let webLookup: Promise<string> | null = null;
   if (isRex && !visionMode && needsWebLookup(message.body ?? '')) {
     const controller = new AbortController();
@@ -660,6 +1145,11 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
                   if (!bodyText) continue;
                   let source = '';
                   try { source = new URL(item.url ?? '').hostname.replace(/^www\./, ''); } catch { /* optional */ }
+                  if (typeof item.url === 'string' && item.url.startsWith('https://') && isPublicHttpUrl(item.url)) {
+                    if (!webResultLinks.some((x) => x.url === item.url)) {
+                      webResultLinks.push({ title: title || source || item.url, url: item.url });
+                    }
+                  }
                   out += '\n' + (source ? source.slice(0, 40) + ': ' : '') + clip(bodyText, 700);
                 }
                 parts.push(clip(out, WEB_CONTEXT_CHARS));
@@ -680,20 +1170,28 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
   // ── 4. Recent context from the same lane ────────────────────────
   type Turn = { role: 'user' | 'model'; parts: { text: string }[] };
   const contents: Turn[] = [];
+  const rexConversation: string[] = [];
   try {
     const ctxRes = await fetch(
       `${supabaseUrl}/rest/v1/bridge_notes?title=eq.${encodeURIComponent(laneTitle)}&note_key=like.hub:*` +
-        `&created_at=lt.${encodeURIComponent(message.created_at)}&select=id,author,body,created_at` +
+        `&created_at=lt.${encodeURIComponent(message.created_at)}&select=id,author,note_key,body,created_at` +
         `&order=created_at.desc&limit=${CONTEXT_ROWS}`,
       { headers: dbHeaders },
     );
     if (ctxRes.ok) {
       const earlier = ((await ctxRes.json()) as BridgeRow[]).reverse();
       for (const r of earlier) {
-        const text = (r.body ?? '').slice(0, MAX_MESSAGE_CHARS);
+        const text = stripRexCards(r.body ?? '').slice(0, MAX_MESSAGE_CHARS);
         if (!text.trim()) continue;
-        if (r.author === 'flip') contents.push({ role: 'user', parts: [{ text }] });
-        else if ((isRex ? r.author !== 'flip' : r.author === 'gemini') && text !== errorReply) contents.push({ role: 'model', parts: [{ text }] });
+        if (r.author === 'flip') {
+          contents.push({ role: 'user', parts: [{ text }] });
+          rexConversation.push('Flip: ' + compact(text));
+        } else if (isRex && isNoriReplyRow(r)) {
+          rexConversation.push('Nori: ' + compact(text));
+        } else if ((isRex ? r.author !== 'flip' : r.author === 'gemini') && text !== errorReply) {
+          contents.push({ role: 'model', parts: [{ text }] });
+          rexConversation.push('Rex: ' + compact(text));
+        }
       }
     }
   } catch {
@@ -817,18 +1315,20 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
         url.searchParams.set('title', 'eq.' + laneTitle);
         url.searchParams.set('note_key', 'like.hub:*');
         url.searchParams.set('created_at', 'lt.' + message.created_at);
-        url.searchParams.set('select', 'author,body,created_at');
+        url.searchParams.set('select', 'author,note_key,body,created_at');
         url.searchParams.set('order', 'created_at.asc');
         url.searchParams.set('limit', '5000');
         const res = await fetch(url.toString(), { headers: dbHeaders, signal: AbortSignal.timeout(4_000) });
         if (!res.ok) return;
-        const rows = ((await res.json()) as { author: string; body: string; created_at: string }[])
+        const rows = ((await res.json()) as { author: string; note_key?: string | null; body: string; created_at: string }[])
           .filter((r) => typeof r.body === 'string' && r.body.trim() && r.body !== errorReply);
         // Skip the newest rows; they are already in the recent conversation.
         const older = rows.slice(0, Math.max(0, rows.length - CONTEXT_ROWS));
         if (!older.length) return;
-        const line = (r: { author: string; body: string; created_at: string }) =>
-          (r.author === 'flip' ? 'Flip' : 'Rex') + ' (' + r.created_at.slice(0, 16).replace('T', ' ') + ' UTC): ' + compact(r.body).slice(0, 300);
+        const line = (r: { author: string; note_key?: string | null; body: string; created_at: string }) => {
+          const speaker = r.author === 'flip' ? 'Flip' : (isNoriReplyRow(r) ? 'Nori' : 'Rex');
+          return speaker + ' (' + r.created_at.slice(0, 16).replace('T', ' ') + ' UTC): ' + compact(stripRexCards(r.body)).slice(0, 300);
+        };
         const picked = new Set<number>();
         if (/\b(first|beginning|start(ed)?|earliest|very first)\b/i.test(message.body ?? '')) {
           for (let i = 0; i < Math.min(6, older.length); i++) picked.add(i);
@@ -846,9 +1346,7 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
 
     await Promise.all([loadBank, loadKnowledge, loadFiles, loadKept, loadHistory]);
 
-    const conversation = contents
-      .map((turn) => (turn.role === 'user' ? 'Flip: ' : 'Rex: ') + compact(turn.parts[0].text))
-      .reverse();
+    const conversation = rexConversation.slice().reverse();
 
     let web = '';
     if (webLookup) {
@@ -1225,6 +1723,17 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
         answer = 'I found this on the web, Flip: ' + clip(summary, 700) + ' Over.';
         failure = '';
       }
+    }
+    // Attach a link card when Flip asked for a link or sign-in/log-in page
+    // and web lookup returned a valid public https:// URL.
+    if (!failure && answer && webResultLinks.length > 0 && LINK_CARD_REQUEST_RE.test(message.body ?? '')) {
+      const top = webResultLinks[0];
+      answer = appendRexCard(answer, {
+        v: 1,
+        type: 'link',
+        label: clip(top.title, 120),
+        url: top.url,
+      });
     }
   } else if (!apiKey) {
     failure = 'gemini_key_missing';
