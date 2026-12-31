@@ -1,3 +1,4 @@
+import { rexDataSnapshot } from '../_shared/rex-data-snapshot.ts';
 /**
  * rex-gemini — Supabase Edge Function (Gemini auto-reply in the Hub,
  * Dec 31, 2026; built on Flip's explicit green light).
@@ -1351,7 +1352,20 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
       } catch { /* optional */ }
     })();
 
-    await Promise.all([loadBank, loadKnowledge, loadFiles, loadKept, loadHistory]);
+    // Rex data snapshot (Dec 31, 2026, "wire Rex to all databases"): a compact,
+    // read-only view of Flip's data tables plus "Needs Flip's attention" flags.
+    // Flip's own signed-in session only. GET requests only.
+    const loadData = (async () => {
+      if (userId !== FLIP_USER_ID) return '';
+      try {
+        const snap = await rexDataSnapshot({ supabaseUrl, dbHeaders, userId, timeoutMs: 4_000 }, message.body ?? '');
+        return snap?.text ?? '';
+      } catch {
+        return '';
+      }
+    })();
+
+    const [, , , , , dataSnapshot] = await Promise.all([loadBank, loadKnowledge, loadFiles, loadKept, loadHistory, loadData]);
 
     const conversation = rexConversation.slice().reverse();
 
@@ -1455,6 +1469,14 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
     if (sections.length > beforeConversation && /^Recent Rex conversation/.test(sections[sections.length - 1])) {
       const convo = sections.pop() as string;
       sections.splice(memoryAt, 0, convo);
+    }
+    // Data snapshot goes after the kept memory, earlier conversations and the
+    // recent conversation, and before files, so the 16,000-character clip
+    // never pushes memory or recent chat out.
+    if (dataSnapshot) {
+      let at = memoryAt;
+      if (sections[memoryAt] && /^Recent Rex conversation/.test(sections[memoryAt])) at = memoryAt + 1;
+      sections.splice(at, 0, dataSnapshot);
     }
     rexContext = clip(sections.join('\n\n'), REX_CONTEXT_CHARS);
   }
