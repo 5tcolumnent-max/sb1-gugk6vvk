@@ -157,9 +157,49 @@ export async function registerPasskey(): Promise<{ ok: boolean; error?: string }
     }
 }
 
+function getLegacyLocalCredentialId(): string | null {
+    try {
+        return localStorage.getItem(LEGACY_STORAGE_KEY);
+    } catch {
+        return null;
+    }
+}
+
+// Older fingerprint setups (before Dec 31, 2026) were saved only on the
+// phone, so the server has no public key for them and cannot check them.
+// Check those on the phone, the same way the earlier live build did.
+async function authenticateLegacyLocalPasskey(credentialId: string): Promise<{ ok: boolean; error?: string }> {
+    try {
+        const challenge = new Uint8Array(32);
+        crypto.getRandomValues(challenge);
+        const assertion = (await navigator.credentials.get({
+            publicKey: {
+                challenge,
+                allowCredentials: [{ type: 'public-key', id: base64UrlToBuffer(credentialId) }],
+                userVerification: 'required',
+                timeout: 60000,
+            },
+        })) as PublicKeyCredential | null;
+        if (!assertion) {
+            return { ok: false, error: 'Fingerprint sign-in was cancelled.' };
+        }
+        return { ok: true };
+    } catch (error) {
+        return { ok: false, error: describeError(error, 'Fingerprint sign-in failed.') };
+    }
+}
+
 export async function authenticateWithPasskey(): Promise<{ ok: boolean; error?: string }> {
     if (!isPasskeySupported()) {
         return { ok: false, error: 'Passkeys are not supported in this browser.' };
+    }
+    const legacyId = getLegacyLocalCredentialId();
+    if (legacyId) {
+        const status = await callPasskey({ action: 'status' });
+        const serverEnrolled = status.ok && status.data?.enrolled === true;
+        if (!serverEnrolled) {
+            return authenticateLegacyLocalPasskey(legacyId);
+        }
     }
     const opts = await callPasskey({ action: 'auth-options' });
     if (!opts.ok || !opts.data?.challenge) {

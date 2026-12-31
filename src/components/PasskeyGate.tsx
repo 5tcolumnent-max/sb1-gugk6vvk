@@ -121,7 +121,7 @@ export default function PasskeyGate({ children, mode, onVerified, onSkip }: { ch
             Sign in with fingerprint
           </button>
           <button
-            onClick={() => { setGateState('ready'); (onSkip ?? onVerified)?.(); }}
+            onClick={() => { setGateState('ready'); }}
             className="mt-3 w-full rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-300 hover:bg-slate-800"
           >
             Continue without fingerprint

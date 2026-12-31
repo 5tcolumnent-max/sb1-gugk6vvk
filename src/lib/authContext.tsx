@@ -50,7 +50,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
                 // Server-verified enrollment (Dec 31, 2026). If the passkey
                 // server cannot be reached, never block: fall through as
                 // not enrolled, and setup can be skipped.
-                setPasskeyStatus(status.enrolled ? 'required' : 'not-enrolled');
+                // Dec 31, 2026 passkey fix: a fingerprint saved only on this phone
+                // (older local setup) still counts, so the fingerprint prompt shows.
+                setPasskeyStatus(status.enrolled || status.legacyLocalEnrollment ? 'required' : 'not-enrolled');
         } catch {
                 setPasskeyCount(0);
                 setPasskeyStatus('not-enrolled');

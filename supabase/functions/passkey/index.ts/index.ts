@@ -96,7 +96,7 @@ async function handleRegisterOptions(user: AuthedUser): Promise<Response> {
   const options = await generateRegistrationOptions({
     rpName: RP_NAME,
     rpID: RP_ID,
-    userID: user.id,
+    userID: new TextEncoder().encode(user.id),
     userName: user.email ?? user.id,
     userDisplayName: user.email ?? user.id,
     attestationType: 'none',
