@@ -88,6 +88,9 @@ const GEMINI_HOST = 'https://generativelanguage.googleapis.com';
 
 const MAX_QUESTION_CHARS = 2000;
 const MAX_CONTEXT_CHARS = 16000;
+const MAX_VISION_IMAGES = 8;
+const MAX_IMAGE_BASE64_CHARS = 2_800_000; // ~2.1 MB decoded JPEG
+const MAX_TOTAL_IMAGE_BASE64_CHARS = 6_000_000;
 
 // ── Rex's briefing (system instruction) ──────────────────────────
 //
@@ -138,6 +141,7 @@ How you answer:
   lane, so a relay through her lane is never waiting on her
   being back.
 - Files, Bank notes and web results Rex has in front of him are given in context; read and use them.
+- Any images shown with a question come from Rex's eye (his camera) or his saved visual memories; look at them and answer plainly.
 - If context about the project is provided with the question, you
   may use it. If a question is about the project record — the
   build, the register, money, mail, schedules, what was decided —
@@ -280,9 +284,55 @@ Deno.serve(async (req: Request): Promise<Response> => {
       ? contextRaw.trim().slice(0, MAX_CONTEXT_CHARS)
       : '';
 
+  // Optional validated images array for Rex's camera (Dec 31, 2026).
+  const imagesRaw =
+    body !== null && typeof body === 'object'
+      ? (body as { images?: unknown }).images
+      : undefined;
+  const imageParts: { inlineData: { mimeType: string; data: string } }[] = [];
+  if (imagesRaw !== undefined) {
+    if (!Array.isArray(imagesRaw) || imagesRaw.length > MAX_VISION_IMAGES) {
+      return fail(
+        'bad_request',
+        `"images" must be an array of at most ${MAX_VISION_IMAGES} JPEG items.`,
+        400,
+      );
+    }
+    let totalChars = 0;
+    for (const item of imagesRaw) {
+      if (!item || typeof item !== 'object') {
+        return fail('bad_request', 'Each image entry must be an object.', 400);
+      }
+      const mime = (item as { mimeType?: unknown }).mimeType;
+      const rawData = (item as { data?: unknown }).data;
+      if (mime !== 'image/jpeg' || typeof rawData !== 'string') {
+        return fail('bad_request', 'Only image/jpeg base64 images are accepted.', 400);
+      }
+      const cleaned = rawData.replace(/\s+/g, '');
+      if (
+        cleaned.length < 32 ||
+        cleaned.length > MAX_IMAGE_BASE64_CHARS ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)
+      ) {
+        return fail('bad_request', 'Image data is invalid or exceeds the size limit.', 400);
+      }
+      totalChars += cleaned.length;
+      if (totalChars > MAX_TOTAL_IMAGE_BASE64_CHARS) {
+        return fail('bad_request', 'Total image payload exceeds the size limit.', 400);
+      }
+      imageParts.push({ inlineData: { mimeType: 'image/jpeg', data: cleaned } });
+    }
+  }
+
   const userText = context
     ? `Context Rex has in front of him:\n${context}\n\nFlip asks: ${question}`
     : question;
+
+  const userParts: ({ text: string } | { inlineData: { mimeType: string; data: string } })[] = [
+    { text: userText },
+    ...imageParts,
+  ];
+  const maxOutputTokens = imageParts.length > 0 ? 550 : 400;
 
   // The one real call this lane exists to make — with a model
   // chain (added Dec 28, 2026, after Flip's first Hub questions
@@ -312,8 +362,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
           },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: REX_BRIEFING }] },
-            contents: [{ role: 'user', parts: [{ text: userText }] }],
-            generationConfig: { maxOutputTokens: 400, temperature: 0.4 },
+            contents: [{ role: 'user', parts: userParts }],
+            generationConfig: { maxOutputTokens, temperature: 0.4 },
           }),
           signal: controller.signal,
         },

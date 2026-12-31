@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
-import { Video, VideoOff } from 'lucide-react';
+import { RefreshCw, Video, VideoOff } from 'lucide-react';
+import { captureFrameFromVideo, type CapturedFrame } from '../lib/rexVision';
 
 // ── Rex telemetry — Rex's eye (Dec 28, 2026) ─────────────────────────
 // Flip's orders (Hub, Dec 28, 2026, 6:02–6:06 PM ET): "activate your
@@ -37,6 +38,7 @@ export default function RexTelemetry({
   faceInset,
   onEyeChange,
   eyeToggleRef,
+  captureFrameRef,
 }: {
   /** Rex's face, main size (the expanded face, emblem included). */
   faceMain: ReactNode;
@@ -52,9 +54,16 @@ export default function RexTelemetry({
    *  calls the exact same handler as the EYE OPEN button below
    *  — a second road to the one switch, never a second switch. */
   eyeToggleRef?: MutableRefObject<(() => void) | null>;
+  /** Vision (Dec 31, 2026), optional: captures one unmirrored JPEG frame
+   *  and thumbnail from the live eye when it is already on. Returns null
+   *  when the eye is off — never turns the camera on. */
+  captureFrameRef?: MutableRefObject<(() => CapturedFrame | null) | null>;
 }) {
   // The eye starts OFF every time this view opens (see header).
   const [on, setOn] = useState(false);
+  // Camera facing: front ('user') by default, switchable to back ('environment')
+  // while the eye is on. Front preview is mirrored; back preview is not.
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   // Layout swap: false = face main + camera inset (the default);
   // true = camera main + face inset. Reset whenever the eye closes.
   const [swapped, setSwapped] = useState(false);
@@ -75,7 +84,7 @@ export default function RexTelemetry({
     if (videoRef.current) videoRef.current.srcObject = null;
   };
 
-  const turnOn = async () => {
+  const turnOn = async (facing: 'user' | 'environment' = facingMode) => {
     setError(null);
     const request = ++requestRef.current;
     try {
@@ -83,13 +92,13 @@ export default function RexTelemetry({
         setError('No camera is available on this device — Rex\u2019s eye stays closed.');
         return;
       }
-      // Telemetry privacy: the camera feed is a LOCAL preview only.
-      // The stream is attached to this component's <video> element
-      // and nothing else — no recording, no uploading, no frames
-      // sent to Supabase, the bridge, or anywhere else. Turning the
-      // eye off stops every track immediately.
+      // Telemetry privacy: the live preview stays on this device. A single
+      // frame is captured and sent to Gemini only when Flip explicitly
+      // teaches Rex an object or asks what he sees. Turning the eye off
+      // stops every track immediately.
+      stopStream();
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user' },
+        video: { facingMode: { ideal: facing } },
         audio: false,
       });
       if (requestRef.current !== request) {
@@ -98,15 +107,27 @@ export default function RexTelemetry({
         return;
       }
       streamRef.current = stream;
+      setFacingMode(facing);
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        void videoRef.current.play().catch(() => { /* paints on first frame */ });
+      }
       setSwapped(false);
       setOn(true);
     } catch {
       // Denied or unavailable: say so once, in plain words, and stay
       // off. Nothing retries on its own — no permission-prompt loop.
       if (requestRef.current === request) {
+        setOn(false);
         setError('The camera stayed off — permission denied or no camera found. Rex\u2019s eye stays closed.');
       }
     }
+  };
+
+  const switchCamera = () => {
+    if (!on) return;
+    const next = facingMode === 'user' ? 'environment' : 'user';
+    void turnOn(next);
   };
 
   const turnOff = () => {
@@ -127,6 +148,9 @@ export default function RexTelemetry({
   // and on unmount.
   useEffect(() => {
     if (eyeToggleRef) eyeToggleRef.current = toggle;
+    if (captureFrameRef) {
+      captureFrameRef.current = () => (on ? captureFrameFromVideo(videoRef.current) : null);
+    }
   });
   useEffect(() => {
     onEyeChange?.(on);
@@ -163,8 +187,8 @@ export default function RexTelemetry({
             aria-label={!swapped ? 'Rex\u2019s eye — what Rex sees. Tap to make it the main view' : 'Rex\u2019s eye — what Rex sees'}
             title={!swapped ? 'Tap to make Rex\u2019s eye the main view' : 'Rex\u2019s eye — what Rex sees'}
             className={swapped
-              ? 'absolute inset-0 z-0 h-full w-full -scale-x-100 object-cover'
-              : 'absolute left-3 top-3 z-10 aspect-video w-32 -scale-x-100 cursor-pointer rounded-xl border-2 border-orange-500/60 object-cover shadow-xl sm:w-40'}
+              ? `absolute inset-0 z-0 h-full w-full ${facingMode === 'user' ? '-scale-x-100 ' : ''}object-cover`
+              : `absolute left-3 top-3 z-10 aspect-video w-32 ${facingMode === 'user' ? '-scale-x-100 ' : ''}cursor-pointer rounded-xl border-2 border-orange-500/60 object-cover shadow-xl sm:w-40`}
           />
         )}
         {on && swapped && (
@@ -180,35 +204,51 @@ export default function RexTelemetry({
           </div>
         )}
       </div>
-      <div className="flex flex-none flex-col items-center gap-2 px-6 pb-4 pt-2">
-        <button
-          type="button"
-          onClick={toggle}
-          aria-pressed={on}
-          aria-label={on ? 'Rex\u2019s eye (camera) is on — tap to turn it off' : 'Rex\u2019s eye (camera) is off — tap to turn it on'}
-          title={on ? 'Rex\u2019s eye is ON — tap to turn off' : 'Rex\u2019s eye is OFF — tap to turn on'}
-          className={`flex items-center gap-3 rounded-full border-2 px-6 py-3.5 text-base font-bold transition-colors ${on ? 'border-orange-400/70 bg-orange-500/20 text-orange-100' : 'border-orange-500/50 bg-slate-800/80 text-slate-200'}`}
-        >
-          {on ? (
-            <>
-              <span className="relative flex h-3 w-3">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-orange-500 opacity-75" />
-                <span className="relative inline-flex h-3 w-3 rounded-full bg-orange-500" />
-              </span>
-              <Video className="h-6 w-6 text-orange-300" />
-              EYE OPEN — tap to close
-            </>
-          ) : (
-            <>
-              <VideoOff className="h-6 w-6 text-orange-300" />
-              EYE CLOSED — tap to open
-            </>
+      <div className="flex flex-none flex-col items-center gap-2 px-6 pb-3 pt-2">
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={toggle}
+            aria-pressed={on}
+            aria-label={on ? 'Rex\u2019s eye (camera) is on — tap to turn it off' : 'Rex\u2019s eye (camera) is off — tap to turn it on'}
+            title={on ? 'Rex\u2019s eye is ON — tap to turn off' : 'Rex\u2019s eye is OFF — tap to turn on'}
+            className={`flex items-center gap-3 rounded-full border-2 px-5 py-3 text-sm font-bold transition-colors sm:text-base ${on ? 'border-orange-400/70 bg-orange-500/20 text-orange-100' : 'border-orange-500/50 bg-slate-800/80 text-slate-200'}`}
+          >
+            {on ? (
+              <>
+                <span className="relative flex h-3 w-3">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-orange-500 opacity-75" />
+                  <span className="relative inline-flex h-3 w-3 rounded-full bg-orange-500" />
+                </span>
+                <Video className="h-5 w-5 text-orange-300" />
+                EYE OPEN — tap to close
+              </>
+            ) : (
+              <>
+                <VideoOff className="h-5 w-5 text-orange-300" />
+                EYE CLOSED — tap to open
+              </>
+            )}
+          </button>
+          {on && (
+            <button
+              type="button"
+              onClick={switchCamera}
+              aria-label={facingMode === 'user' ? 'Switch to back camera' : 'Switch to front camera'}
+              title={facingMode === 'user' ? 'Switch to back camera' : 'Switch to front camera'}
+              className="flex items-center gap-2 rounded-full border border-slate-600 bg-slate-800/85 px-4 py-3 text-sm font-semibold text-slate-100 hover:bg-slate-700/80 transition-colors"
+            >
+              <RefreshCw className="h-4 w-4 text-orange-300" />
+              {facingMode === 'user' ? 'Back camera' : 'Front camera'}
+            </button>
           )}
-        </button>
+        </div>
         {error ? (
           <p className="text-center text-sm text-red-300" role="alert">{error}</p>
         ) : (
-          <p className="text-center text-xs text-slate-500">Rex&apos;s eye is your phone camera — the picture stays on this phone.</p>
+          <p className="text-center text-xs text-slate-500">
+            Rex&apos;s eye stays local unless you teach or ask him — then one photo is sent to Gemini and saved privately.
+          </p>
         )}
       </div>
     </div>
