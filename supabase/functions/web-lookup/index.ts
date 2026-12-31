@@ -1,3 +1,5 @@
+import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
+
 /**
  * web-lookup — Supabase Edge Function skeleton (Lane 4: web lookup —
  * Rex looking things up himself).
@@ -51,7 +53,8 @@ type LaneErrorCode =
   | 'provider_not_selected'
   | 'bad_request'
   | 'method_not_allowed'
-  | 'provider_error';
+  | 'provider_error'
+  | 'not_signed_in';
 
 interface WebLookupFailure {
   configured: false;
@@ -178,6 +181,39 @@ Deno.serve(async (req: Request): Promise<Response> => {
       'web-lookup accepts POST only.',
       405,
     );
+  }
+
+  // Only signed-in users may use web lookup. The anon/publishable key
+  // alone is not a user session.
+  const unauthorized = () =>
+    jsonResponse(
+      {
+        configured: false,
+        error: 'not_signed_in',
+        message: 'Please sign in to use web lookup.',
+      },
+      401,
+    );
+  const auth = req.headers.get('Authorization') ?? '';
+  if (!auth.startsWith('Bearer ')) return unauthorized();
+  const token = auth.slice('Bearer '.length).trim();
+  if (!token) return unauthorized();
+  const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
+  const supabaseKey =
+    Deno.env.get('SUPABASE_ANON_KEY') ?? Deno.env.get('REX_SERVICE_ROLE_KEY') ?? '';
+  if (!supabaseUrl || !supabaseKey) {
+    return fail('lane_not_configured', 'Web lookup could not verify the sign-in session.', 503);
+  }
+  try {
+    const supabase = createClient(supabaseUrl, supabaseKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const { data, error } = await supabase.auth.getUser(token);
+    if (error || !data.user || data.user.role === 'anon' || data.user.is_anonymous) {
+      return unauthorized();
+    }
+  } catch {
+    return unauthorized();
   }
 
   // Gate 1 — the key. Absent secret ⇒ the lane is not configured,
