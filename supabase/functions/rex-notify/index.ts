@@ -1,3 +1,5 @@
+import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
+
 /**
  * rex-notify — Supabase Edge Function (BUILT Dec 28, 2026).
  *
@@ -68,6 +70,32 @@ function jsonResponse(body: unknown, status = 200): Response {
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return jsonResponse({ ok: false, error: 'method_not_allowed' }, 405);
+
+  // Only signed-in users may trigger phone alerts. The anon/publishable key
+  // alone is not a user session. (Same gate as web-lookup, Dec 31, 2026.)
+  // No database webhook, cron job, or app code calls this function today.
+  const unauthorized = () => jsonResponse({ ok: false, error: 'not_signed_in' }, 401);
+  const auth = req.headers.get('Authorization') ?? '';
+  if (!auth.startsWith('Bearer ')) return unauthorized();
+  const token = auth.slice('Bearer '.length).trim();
+  if (!token) return unauthorized();
+  const authUrl = Deno.env.get('SUPABASE_URL') ?? '';
+  const authKey =
+    Deno.env.get('SUPABASE_ANON_KEY') ?? Deno.env.get('REX_SERVICE_ROLE_KEY') ?? '';
+  if (!authUrl || !authKey) {
+    return jsonResponse({ ok: false, error: 'lane_not_configured' }, 503);
+  }
+  try {
+    const supabase = createClient(authUrl, authKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const { data, error } = await supabase.auth.getUser(token);
+    if (error || !data.user || data.user.role === 'anon' || data.user.is_anonymous) {
+      return unauthorized();
+    }
+  } catch {
+    return unauthorized();
+  }
 
   const vapidPrivateKey = Deno.env.get('VAPID_PRIVATE_KEY') ?? '';
   const vapidPublicKey = Deno.env.get('VAPID_PUBLIC_KEY') ?? '';
