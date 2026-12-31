@@ -31,7 +31,7 @@ const LUNA_LANES = [
   { name: 'Rex', detail: 'App + Prototype One.', initial: 'R', badge: 'bg-orange-700 text-orange-100 border-orange-300/60', icon: null, active: true },
   { name: 'Gemini', detail: 'Direct two-way — Gemini answers here.', initial: 'G', badge: 'bg-gradient-to-br from-violet-600 to-blue-500 text-white border-violet-300/60', icon: null, active: false },
   { name: 'Linda', detail: 'Through Flip only.', initial: 'L', badge: 'bg-amber-500 text-amber-950 border-amber-300', icon: 'heart', active: false },
-  { name: 'Nori', detail: 'Grok-side — words relayed through Luna.', initial: 'N', badge: 'bg-teal-700 text-teal-100 border-teal-300/60', icon: null, active: false },
+  { name: 'Nori', detail: 'Direct line to Nori — answers here.', initial: 'N', badge: 'bg-teal-700 text-teal-100 border-teal-300/60', icon: null, active: false },
 ];
 
 // Public-asset URLs are built from the app's base path, never
@@ -63,7 +63,9 @@ const assetUrl = (path: string) => `${import.meta.env.BASE_URL}${path}`;
 // whose words are relayed through Luna). While Luna's listener is down nobody
 // answers these lanes, so the Hub says so honestly instead of waiting forever.
 // Messages are still saved to bridge_notes, so Luna gets them when she is back.
-const LUNA_SIDE_LANES = ['Luna', 'Moon', 'Linda', 'Nori'];
+// Nori (Dec 31, 2026): Nori now has a direct line through nori-relay, so
+// Nori is no longer treated as a Luna-side lane.
+const LUNA_SIDE_LANES = ['Luna', 'Moon', 'Linda'];
 const LUNA_SIDE_WAIT_MS = 75_000;
 const LUNA_OFFLINE_NOTICE = "Luna's side is offline. Your message is saved on the bridge.";
 
@@ -117,6 +119,7 @@ const hubDb = supabase as unknown as { from: (table: string) => any };
 
 type HubRow = {
   id: string;
+  note_key?: string | null;
   author: string;
   title: string;
   body: string;
@@ -145,12 +148,19 @@ async function fetchHubMessages(): Promise<HubMessage[] | null> {
   // of this query.
   const { data, error } = await hubDb
     .from('bridge_notes')
-    .select('id, author, title, body, created_at')
+    .select('id, note_key, author, title, body, created_at')
     .like('note_key', 'hub:%')
     .order('created_at', { ascending: false })
     .limit(HUB_FETCH_LIMIT);
   if (error || !data) return null;
-  return (data as HubRow[]).map(hubRowToMessage).reverse();
+  // Nori lane (Dec 31, 2026): Luna's older notes addressed to Nori (title
+  // 'hub:Nori', written by Luna before the direct Nori lane existed) are not
+  // conversation replies, so they are not shown or spoken as Nori.
+  return (data as HubRow[])
+    .filter((row) => !(row.title === 'hub:Nori' && row.author !== 'flip' && row.author !== 'nori' &&
+      Date.parse(row.created_at) < NORI_LANE_START_MS))
+    .map(hubRowToMessage)
+    .reverse();
 }
 
 // Gemini auto-reply (Dec 31, 2026): the saved row's id comes back too, so
@@ -192,6 +202,16 @@ function rexReplyArrived(rows: HubMessage[], key: string): boolean {
   const index = rows.findIndex((m) => m.speaker === 'Flip' && m.to === 'Rex' && rexWaitKey(m) === key);
   return index >= 0 && rows.slice(index + 1).some((m) => m.speaker === 'Rex');
 }
+// Start of Dec 31, 2026 in New York (05:00 UTC). Non-Flip, non-Nori hub:Nori
+// rows older than this are Luna's earlier notes to Nori.
+const NORI_LANE_START_MS = Date.parse('2026-12-31T05:00:00Z');
+// Nori lane (Dec 31, 2026): the browser waits at most this long for
+// nori-relay to save and forward the line. Nori's reply itself arrives later
+// through the normal poll; "Nori is thinking…" stays up to NORI_REPLY_WAIT_MS.
+const NORI_CLIENT_TIMEOUT_MS = 15_000;
+const NORI_REPLY_WAIT_MS = 180_000;
+const NORI_NOT_REACHED = "Nori couldn't be reached. Your message is saved on the bridge.";
+const NORI_NO_ANSWER = "Nori hasn't answered yet. Your message is saved on the bridge.";
 const HUB_SAVE_FAILED = 'Your message could not be saved to the bridge. Please try again.';
 
 const SPEAKER_BUBBLES: Record<string, string> = {
@@ -474,6 +494,52 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     }, 1000);
     return () => window.clearInterval(timer);
   }, [lunaWaits]);
+  // Nori lane (Dec 31, 2026): each line sent to Nori starts a wait of up to
+  // NORI_REPLY_WAIT_MS, shown as "Nori is thinking…". A Nori reply after the
+  // send ends it; otherwise it times out with a saved-on-the-bridge note.
+  const [noriWaits, setNoriWaits] = useState<{ id: number; since: number; timedOut: boolean }[]>([]);
+  const [noriNotice, setNoriNotice] = useState<string | null>(null);
+  const noriWaitSeq = useRef(0);
+  const noteNoriSend = () => {
+    noriWaitSeq.current += 1;
+    const id = noriWaitSeq.current;
+    setNoriNotice(null);
+    setNoriWaits((prev) => [...prev, { id, since: Date.now(), timedOut: false }]);
+  };
+  useEffect(() => {
+    if (!noriWaits.some((w) => !w.timedOut)) return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setNoriWaits((prev) => {
+        let changed = false;
+        const next = prev.map((w) => {
+          if (!w.timedOut && now - w.since >= NORI_REPLY_WAIT_MS) { changed = true; return { ...w, timedOut: true }; }
+          return w;
+        });
+        return changed ? next : prev;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [noriWaits]);
+  useEffect(() => {
+    if (!noriWaits.length) return;
+    setNoriWaits((prev) => {
+      let waits = prev;
+      const replies = messages
+        .filter((m) => m.speaker === 'Nori' && m.createdAt && Number.isFinite(Date.parse(m.createdAt)))
+        .map((m) => Date.parse(m.createdAt as string))
+        .sort((a, b) => a - b);
+      for (const t of replies) {
+        const idx = waits.findIndex((w) => t >= w.since - 5000);
+        if (idx >= 0) waits = waits.filter((_, i) => i !== idx);
+      }
+      return waits.length === prev.length ? prev : waits;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages]);
+  const noriThinking = noriWaits.some((w) => !w.timedOut);
+  const noriTimedOut = !noriThinking && noriWaits.some((w) => w.timedOut);
+
   // A reply from that lane (a non-Flip row in the lane) ends its wait.
   useEffect(() => {
     if (!lunaWaits.length) return;
@@ -781,6 +847,10 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     pendingRef.current = [...pendingRef.current, msg];
     setMessages((prev) => [...prev, msg]);
     setHubSendError(null);
+    if (lane === 'Nori') {
+      void sendToNori(text, msg);
+      return true;
+    }
     void postHubMessage(lane, text).then(async (saved) => {
       if (!saved.ok) {
         pendingRef.current = pendingRef.current.filter((m) => m !== msg);
@@ -831,6 +901,59 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
 
   const handleRecognizeButton = () => {
     sendHubLine('Rex, what is this?', 'Rex', { mode: 'recognize' });
+  };
+
+  // Nori lane (Dec 31, 2026): the nori-relay function saves Flip's line to
+  // the bridge and forwards it to Nori, signed. If the relay cannot be
+  // reached or cannot save, the line is saved directly so it is never lost,
+  // and the notice says Nori couldn't be reached.
+  const sendToNori = async (text: string, msg: HubMessage) => {
+    const dropPending = () => {
+      pendingRef.current = pendingRef.current.filter((m) => m !== msg);
+    };
+    let savedByRelay = false;
+    let delivered = false;
+    let timer: number | undefined;
+    try {
+      const timeout = new Promise<'timeout'>((resolve) => {
+        timer = window.setTimeout(() => resolve('timeout'), NORI_CLIENT_TIMEOUT_MS);
+      });
+      const call = supabase.functions
+        .invoke('nori-relay', { body: { text } })
+        .then((result) => {
+          if (result.error) return 'failed' as const;
+          const data = result.data as { ok?: boolean; id?: string; delivered?: boolean } | null;
+          if (!data?.ok || !data.id) return 'failed' as const;
+          delivered = data.delivered === true;
+          return 'saved' as const;
+        })
+        .catch(() => 'failed' as const);
+      const outcome = await Promise.race([call, timeout]);
+      savedByRelay = outcome === 'saved';
+    } catch {
+      savedByRelay = false;
+    } finally {
+      if (timer !== undefined) window.clearTimeout(timer);
+    }
+    if (!savedByRelay) {
+      const saved = await postHubMessage('Nori', text).catch(() => ({ ok: false, id: null }));
+      dropPending();
+      if (!saved.ok) {
+        setMessages((prev) => prev.filter((m) => m !== msg));
+        setHubSendError(HUB_SAVE_FAILED);
+        return;
+      }
+      setNoriNotice(NORI_NOT_REACHED);
+    } else {
+      dropPending();
+      if (delivered) noteNoriSend();
+      else setNoriNotice(NORI_NOT_REACHED);
+    }
+    const rows = await fetchHubMessages().catch(() => null);
+    if (rows) {
+      const pending = pendingRef.current;
+      setMessages(pending.length ? [...rows, ...pending] : rows);
+    }
   };
 
   // Gemini auto-reply (Dec 31, 2026): after a Gemini-lane line is saved,
@@ -1371,13 +1494,16 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
 <div className="border-t border-slate-800 pt-4">
 <h3 className="text-base font-bold text-white mb-3">Conversation</h3>
 {renderConversation('lg')}
-        {(geminiWaiting || geminiNotice || hubSendError || visibleRexNotice || visionNotice || selectedLunaWait) && (
+        {(geminiWaiting || geminiNotice || hubSendError || visibleRexNotice || visionNotice || selectedLunaWait || noriThinking || noriTimedOut || noriNotice) && (
           <div className="mt-3 space-y-1" role="status" aria-live="polite">
             {geminiWaiting && <p className="text-xs text-violet-200">Gemini is thinking…</p>}
             {!geminiWaiting && geminiNotice && <p className="text-xs text-amber-200">{geminiNotice}</p>}
             {hubSendError && <p className="text-xs text-red-300">{hubSendError}</p>}
             {visibleRexNotice && <p className="text-xs text-amber-200">{visibleRexNotice}</p>}
             {visionNotice && <p className="text-xs text-orange-200">{visionNotice}</p>}
+  {noriThinking && <p className="text-xs text-teal-200">Nori is thinking…</p>}
+  {noriTimedOut && <p className="text-xs text-amber-200">{NORI_NO_ANSWER}</p>}
+  {!noriThinking && !noriTimedOut && noriNotice && <p className="text-xs text-amber-200">{noriNotice}</p>}
   {selectedLunaWait && !selectedLunaWait.offline && (
     <p className="flex items-center gap-1.5 text-xs text-slate-300"><span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-slate-500 border-t-sky-300" />Waiting for {selectedLunaWait.lane} — saved on the bridge.</p>
   )}
@@ -1412,15 +1538,18 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
           <div className="mt-5 border-t border-slate-800 pt-4">
 <h3 className="text-sm font-bold text-white mb-3">Conversation</h3>
 <p className="mb-3 text-xs text-slate-400">Talking to: <span className="font-bold text-sky-300">{selected}</span> — tap a face to switch.</p>
-{selected === 'Nori' && (<p className="mb-3 text-xs text-teal-200/80">Nori has no direct pipe into the Hub. Your words to her travel through Luna, and her replies arrive relayed through Luna — labeled as hers, in her lane.</p>)}
+{selected === 'Nori' && (<p className="mb-3 text-xs text-teal-200/80">You're talking to Nori directly. Replies usually take a minute or two and are spoken out loud when Listen is on.</p>)}
 {renderConversation('sm')}
-{(geminiWaiting || geminiNotice || hubSendError || visibleRexNotice || visionNotice || selectedLunaWait) && (
+{(geminiWaiting || geminiNotice || hubSendError || visibleRexNotice || visionNotice || selectedLunaWait || noriThinking || noriTimedOut || noriNotice) && (
 <div className="mt-3 space-y-1" role="status" aria-live="polite">
   {geminiWaiting && <p className="text-xs text-violet-200">Gemini is thinking…</p>}
   {!geminiWaiting && geminiNotice && <p className="text-xs text-amber-200">{geminiNotice}</p>}
   {hubSendError && <p className="text-xs text-red-300">{hubSendError}</p>}
   {visibleRexNotice && <p className="text-xs text-amber-200">{visibleRexNotice}</p>}
   {visionNotice && <p className="text-xs text-orange-200">{visionNotice}</p>}
+  {noriThinking && <p className="text-xs text-teal-200">Nori is thinking…</p>}
+  {noriTimedOut && <p className="text-xs text-amber-200">{NORI_NO_ANSWER}</p>}
+  {!noriThinking && !noriTimedOut && noriNotice && <p className="text-xs text-amber-200">{noriNotice}</p>}
   {selectedLunaWait && !selectedLunaWait.offline && (
     <p className="flex items-center gap-1.5 text-xs text-slate-300"><span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-slate-500 border-t-sky-300" />Waiting for {selectedLunaWait.lane} — saved on the bridge.</p>
   )}
@@ -1515,9 +1644,12 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
               emblem, so typing face-to-face with Rex never covers
               any of them. */}
           <div className="flex flex-none flex-col gap-2 border-t border-slate-800 px-4 py-3">
-            {(visionNotice || visibleRexNotice || hubSendError || selectedLunaWait) && (
+            {(visionNotice || visibleRexNotice || hubSendError || selectedLunaWait || noriThinking || noriTimedOut || noriNotice) && (
               <div className="space-y-0.5 text-center" role="status" aria-live="polite">
                 {visionNotice && <p className="text-xs text-orange-200">{visionNotice}</p>}
+  {noriThinking && <p className="text-xs text-teal-200">Nori is thinking…</p>}
+  {noriTimedOut && <p className="text-xs text-amber-200">{NORI_NO_ANSWER}</p>}
+  {!noriThinking && !noriTimedOut && noriNotice && <p className="text-xs text-amber-200">{noriNotice}</p>}
                 {visibleRexNotice && <p className="text-xs text-amber-200">{visibleRexNotice}</p>}
                 {hubSendError && <p className="text-xs text-red-300">{hubSendError}</p>}
   {selectedLunaWait && !selectedLunaWait.offline && (
