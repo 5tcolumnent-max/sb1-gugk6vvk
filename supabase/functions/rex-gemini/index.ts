@@ -63,6 +63,14 @@ const REX_ERROR_REPLY = "Sorry, Flip — I couldn't answer right now. Try again.
 const REX_ENGINE_TIMEOUT_MS = 22_000;
 // Leave time before the Hub's 25-second cap to save the reply or fallback.
 const REX_SERVER_BUDGET_MS = 23_000;
+// Vision requests (upload/download + multimodal Gemini) get a 32s budget
+// inside the Hub's 35s vision cap.
+const REX_VISION_ENGINE_TIMEOUT_MS = 28_000;
+const REX_VISION_SERVER_BUDGET_MS = 32_000;
+const VISION_BUCKET = 'rex-vision';
+const MAX_VISION_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB
+const MAX_VISION_THUMB_BYTES = 512 * 1024; // 512 KB
+const MAX_RECOGNIZE_THUMBS = 6;
 // rex-engine reads at most 16,000 characters of context (raised Dec 31, 2026).
 const REX_CONTEXT_CHARS = 16_000;
 
@@ -136,6 +144,70 @@ function relevance(text: string, words: string[]): number {
   return words.reduce((n, w) => n + (lower.includes(w) ? 1 : 0), 0);
 }
 
+function decodeJpegBase64(input: unknown, maxBytes: number): { base64: string; bytes: Uint8Array } | null {
+  if (typeof input !== 'string') return null;
+  const stripped = input.replace(/^data:image\/jpeg;base64,/i, '').replace(/\s+/g, '');
+  if (stripped.length < 32 || !/^[A-Za-z0-9+/]+={0,2}$/.test(stripped)) return null;
+  const approxBytes = Math.floor((stripped.length * 3) / 4);
+  if (approxBytes > maxBytes) return null;
+  try {
+    const bin = atob(stripped);
+    if (bin.length < 16 || bin.length > maxBytes) return null;
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    // JPEG SOI marker: FF D8 FF
+    if (bytes[0] !== 0xff || bytes[1] !== 0xd8 || bytes[2] !== 0xff) return null;
+    return { base64: stripped, bytes };
+  } catch {
+    return null;
+  }
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function extractTeachLabel(bodyText: string): string {
+  const t = bodyText.trim();
+  const patterns = [
+    /^(?:hey\s+)?(?:rex[,\s]+)?this\s+is\s+(?:a|an|my)\s+(.+?)[.!?]*$/i,
+    /^(?:hey\s+)?(?:rex[,\s]+)?remember\s+this\s+as\s+(?:a|an|my\s+)?(.+?)[.!?]*$/i,
+    /^(?:hey\s+)?(?:rex[,\s]+)?(?:learn|save)\s+this\s+as\s+(?:a|an|my\s+)?(.+?)[.!?]*$/i,
+  ];
+  for (const re of patterns) {
+    const m = re.exec(t);
+    if (m?.[1]?.trim()) return m[1].trim().slice(0, 120);
+  }
+  return 'this item';
+}
+
+type VisionMemory = {
+  label: string;
+  description: string;
+  imagePath: string;
+  thumbPath: string;
+  createdAt: string;
+};
+
+function parseVisionNote(body: string, createdAt: string): VisionMemory | null {
+  const m = /^Visual memory:\s*(.+?)\.\s*Description:\s*([\s\S]+?)\.\s*Image:\s*(\S+)\.\s*Thumb:\s*(\S+)\s*$/.exec(
+    body.trim(),
+  );
+  if (!m) return null;
+  return {
+    label: m[1].trim(),
+    description: m[2].trim(),
+    imagePath: m[3].trim(),
+    thumbPath: m[4].trim(),
+    createdAt,
+  };
+}
+
 // Rejects overlapping calls for the same message within this instance.
 const inFlight = new Set<string>();
 
@@ -195,13 +267,17 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
   const auth = req.headers.get('Authorization') ?? '';
   if (!auth.startsWith('Bearer ')) return jsonResponse({ ok: false, error: 'not_signed_in' }, 401);
   const token = auth.slice('Bearer '.length).trim();
+  let userId = '';
   try {
     const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
       headers: { apikey: publishableKey, Authorization: `Bearer ${token}` },
     });
     if (!userRes.ok) return jsonResponse({ ok: false, error: 'not_signed_in' }, 401);
-    const user = (await userRes.json()) as { id?: string; role?: string };
-    if (!user?.id || user.role === 'anon') return jsonResponse({ ok: false, error: 'not_signed_in' }, 401);
+    const user = (await userRes.json()) as { id?: string; role?: string; is_anonymous?: boolean };
+    if (!user?.id || user.role === 'anon' || user.is_anonymous) {
+      return jsonResponse({ ok: false, error: 'not_signed_in' }, 401);
+    }
+    userId = user.id;
   } catch {
     return jsonResponse({ ok: false, error: 'auth_check_failed' }, 502);
   }
@@ -237,8 +313,34 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
   const isRex = message.title === REX_TITLE;
   const laneTitle = isRex ? REX_TITLE : GEMINI_TITLE;
   const replyAuthor = isRex ? 'rex' : 'gemini';
-  const errorReply = isRex ? REX_ERROR_REPLY : ERROR_REPLY;
+  let errorReply = isRex ? REX_ERROR_REPLY : ERROR_REPLY;
   const noteKey = await replyNoteKey(message.id);
+
+  // Optional vision payload for Rex's camera (Dec 31, 2026).
+  let visionMode: 'teach' | 'recognize' | null = null;
+  let visionImage: { base64: string; bytes: Uint8Array } | null = null;
+  let visionThumb: { base64: string; bytes: Uint8Array } | null = null;
+  let visionLabel = '';
+  if (isRex && body.mode !== undefined && body.mode !== null) {
+    if (body.mode !== 'teach' && body.mode !== 'recognize') {
+      return jsonResponse({ ok: false, error: 'invalid_vision_mode' }, 400);
+    }
+    visionMode = body.mode;
+    visionImage = decodeJpegBase64(body.image, MAX_VISION_IMAGE_BYTES);
+    if (!visionImage) {
+      return jsonResponse({ ok: false, error: 'invalid_image' }, 400);
+    }
+    if (visionMode === 'teach') {
+      visionThumb = body.thumb !== undefined && body.thumb !== null
+        ? decodeJpegBase64(body.thumb, MAX_VISION_THUMB_BYTES)
+        : decodeJpegBase64(body.image, MAX_VISION_THUMB_BYTES);
+      if (!visionThumb) {
+        return jsonResponse({ ok: false, error: 'invalid_thumb' }, 400);
+      }
+      const rawLabel = typeof body.label === 'string' ? body.label.trim().replace(/[\r\n]+/g, ' ').slice(0, 120) : '';
+      visionLabel = rawLabel || extractTeachLabel(message.body ?? '');
+    }
+  }
 
   // The outside rex_listener.py writes hub:Rex replies with its own note_key.
   // The Hub shows every non-Flip row in hub:Rex as Rex.
@@ -349,8 +451,9 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
 
   // ── Web lookup and page reading for Rex ─────────────────────────
   // Runs alongside loading conversation, Bank, files, and knowledge.
+  // Skipped for visual camera commands (teach / recognize).
   let webLookup: Promise<string> | null = null;
-  if (isRex && needsWebLookup(message.body ?? '')) {
+  if (isRex && !visionMode && needsWebLookup(message.body ?? '')) {
     const controller = new AbortController();
     webLookup = (async (): Promise<string> => {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -523,8 +626,9 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
 
   // Rex gets recent conversation, Bank notes, bridge files, his knowledge
   // notes, and web results, within rex-engine's 16,000-character context.
+  // Vision mode builds a focused visual context instead.
   let rexContext = '';
-  if (isRex) {
+  if (isRex && !visionMode) {
     const words = keywords(message.body ?? '');
     const bankNotes: string[] = [];
     const knowledge: string[] = [];
@@ -666,59 +770,256 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
   const modelRaw = (Deno.env.get('GEMINI_MODEL') ?? '').trim();
   let model = /^[A-Za-z0-9._-]+$/.test(modelRaw) ? modelRaw : DEFAULT_MODEL;
 
-  if (isRex) {
-    // Forward the verified signed-in user's JWT to the rex-engine gateway.
-    const remaining = REX_SERVER_BUDGET_MS - (Date.now() - startedAt);
-    const timeoutMs = Math.min(REX_ENGINE_TIMEOUT_MS, remaining);
+  const callRexEngine = async (
+    question: string,
+    context: string,
+    images?: { mimeType: string; data: string }[],
+  ): Promise<void> => {
+    const budget = visionMode ? REX_VISION_SERVER_BUDGET_MS : REX_SERVER_BUDGET_MS;
+    const maxCall = visionMode ? REX_VISION_ENGINE_TIMEOUT_MS : REX_ENGINE_TIMEOUT_MS;
+    const remaining = budget - (Date.now() - startedAt);
+    const timeoutMs = Math.min(maxCall, remaining);
     if (timeoutMs <= 0) {
       failure = 'rex_engine_timeout';
-    } else {
-      const controller = new AbortController();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        const timeout = new Promise<never>((_, reject) => {
-          timer = setTimeout(() => {
-            controller.abort();
-            reject(new DOMException('rex-engine timed out', 'TimeoutError'));
-          }, timeoutMs);
+      return;
+    }
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new DOMException('rex-engine timed out', 'TimeoutError'));
+        }, timeoutMs);
+      });
+      const call = (async () => {
+        const enginePayload: Record<string, unknown> = {
+          question: question.trim().slice(0, 2000),
+          context,
+        };
+        if (images && images.length) enginePayload.images = images;
+        const res = await fetch(supabaseUrl + '/functions/v1/rex-engine', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: publishableKey,
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(enginePayload),
+          signal: controller.signal,
         });
-        const call = (async () => {
-          const res = await fetch(supabaseUrl + '/functions/v1/rex-engine', {
+        if (!res.ok) {
+          failure = 'rex_engine_http_' + String(res.status);
+          return;
+        }
+        const payload = (await res.json()) as {
+          configured?: boolean;
+          answer?: unknown;
+          model?: unknown;
+        };
+        answer = typeof payload.answer === 'string' ? payload.answer.trim() : '';
+        if (typeof payload.model === 'string' && payload.model) model = payload.model;
+        if (payload.configured === false) failure = 'rex_engine_not_configured';
+        else if (!answer) failure = 'rex_engine_empty_answer';
+      })();
+      await Promise.race([call, timeout]);
+    } catch (err) {
+      failure = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
+        ? 'rex_engine_timeout'
+        : 'rex_engine_unreachable';
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+  };
+
+  let visionResult: Record<string, unknown> | undefined;
+  const storageHeaders: Record<string, string> = {
+    apikey: serviceKey,
+    ...(serviceKey.startsWith('sb_') ? {} : { Authorization: `Bearer ${serviceKey}` }),
+  };
+
+  const uploadVisionObject = async (objectPath: string, bytes: Uint8Array): Promise<boolean> => {
+    try {
+      const res = await fetch(`${supabaseUrl}/storage/v1/object/${VISION_BUCKET}/${objectPath}`, {
+        method: 'POST',
+        headers: {
+          ...storageHeaders,
+          'Content-Type': 'image/jpeg',
+          'x-upsert': 'true',
+        },
+        body: bytes as unknown as BodyInit,
+        signal: AbortSignal.timeout(6_000),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const rollbackVisionObjects = async (paths: string[]): Promise<void> => {
+    if (!paths.length) return;
+    try {
+      await fetch(`${supabaseUrl}/storage/v1/object/${VISION_BUCKET}`, {
+        method: 'DELETE',
+        headers: { ...storageHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prefixes: paths }),
+        signal: AbortSignal.timeout(5_000),
+      });
+    } catch {
+      // Best-effort rollback.
+    }
+  };
+
+  if (isRex && visionMode === 'teach' && visionImage && visionThumb) {
+    errorReply = "I couldn't save that to my visual memory right now. Try again.";
+    const imgPath = `${userId}/${message.id}.jpg`;
+    const thumbPath = `${userId}/${message.id}_thumb.jpg`;
+    const uploaded: string[] = [];
+
+    const [okImg, okThumb] = await Promise.all([
+      uploadVisionObject(imgPath, visionImage.bytes),
+      uploadVisionObject(thumbPath, visionThumb.bytes),
+    ]);
+    if (okImg) uploaded.push(imgPath);
+    if (okThumb) uploaded.push(thumbPath);
+
+    if (!okImg || !okThumb) {
+      await rollbackVisionObjects(uploaded);
+      failure = 'vision_upload_failed';
+    } else {
+      const teachPrompt =
+        `Flip is showing you an object through your eye and teaching you that it is "${visionLabel}". ` +
+        'Look closely at Image 1. Respond in exactly two lines:\n' +
+        'Description: <1-2 concise sentences describing its color, shape, markings, and key visual features>\n' +
+        `Reply: <1-2 short natural sentences as Rex confirming to Flip that you see it and will remember it as ${visionLabel}>`;
+      await callRexEngine(
+        teachPrompt,
+        "Visual teach mode: Image 1 is from Rex's eye right now.",
+        [{ mimeType: 'image/jpeg', data: visionImage.base64 }],
+      );
+      if (failure || !answer) {
+        await rollbackVisionObjects(uploaded);
+      } else {
+        const descMatch = /(?:^|\n)Description:\s*(.+?)(?=\nReply:|$)/is.exec(answer);
+        const replyMatch = /(?:^|\n)Reply:\s*([\s\S]+)$/i.exec(answer);
+        const desc = compact(descMatch ? descMatch[1] : answer).replace(/\.$/, '').slice(0, 600) || 'Saved visual item';
+        const spokenReply = (replyMatch ? replyMatch[1] : answer).trim();
+        const bankBody =
+          `Visual memory: ${visionLabel}. Description: ${desc}. Image: ${imgPath}. Thumb: ${thumbPath}`;
+        const bankKey = `hub:vision:${message.id}`;
+        let bankSaved = false;
+        try {
+          const bankRes = await fetch(`${supabaseUrl}/rest/v1/bridge_notes`, {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              apikey: publishableKey,
-              Authorization: `Bearer ${token}`,
-            },
+            headers: { ...dbHeaders, Prefer: 'return=minimal' },
             body: JSON.stringify({
-              question: (message.body ?? '').trim().slice(0, 2000),
-              context: rexContext,
+              source_chat: 'main',
+              author: 'flip',
+              kind: 'note',
+              note_key: bankKey,
+              title: 'hub:Bank',
+              body: bankBody,
             }),
-            signal: controller.signal,
+            signal: AbortSignal.timeout(5_000),
           });
-          if (!res.ok) {
-            failure = 'rex_engine_http_' + String(res.status);
-            return;
-          }
-          const payload = (await res.json()) as {
-            configured?: boolean;
-            answer?: unknown;
-            model?: unknown;
-          };
-          answer = typeof payload.answer === 'string' ? payload.answer.trim() : '';
-          if (typeof payload.model === 'string' && payload.model) model = payload.model;
-          if (payload.configured === false) failure = 'rex_engine_not_configured';
-          else if (!answer) failure = 'rex_engine_empty_answer';
-        })();
-        await Promise.race([call, timeout]);
-      } catch (err) {
-        failure = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
-          ? 'rex_engine_timeout'
-          : 'rex_engine_unreachable';
-      } finally {
-        if (timer !== undefined) clearTimeout(timer);
+          bankSaved = bankRes.ok || bankRes.status === 409;
+        } catch {
+          bankSaved = false;
+        }
+        if (!bankSaved) {
+          await rollbackVisionObjects(uploaded);
+          failure = 'vision_bank_insert_failed';
+          answer = '';
+        } else {
+          answer = spokenReply || `Got it, Flip. I'll remember this as ${visionLabel}.`;
+          visionResult = { mode: 'teach', saved: true, label: visionLabel, imagePath: imgPath, thumbPath };
+        }
       }
     }
+  } else if (isRex && visionMode === 'recognize' && visionImage) {
+    // Dedicated query for saved visual memories (not limited by the 30-note Bank cap).
+    let memories: VisionMemory[] = [];
+    try {
+      const memUrl = new URL(supabaseUrl + '/rest/v1/bridge_notes');
+      memUrl.searchParams.set('title', 'eq.hub:Bank');
+      memUrl.searchParams.set('note_key', 'like.hub:vision:*');
+      memUrl.searchParams.set('author', 'eq.flip');
+      memUrl.searchParams.set('select', 'body,created_at');
+      memUrl.searchParams.set('order', 'created_at.desc');
+      memUrl.searchParams.set('limit', '50');
+      const memRes = await fetch(memUrl.toString(), { headers: dbHeaders, signal: AbortSignal.timeout(4_000) });
+      if (memRes.ok) {
+        const memRows = (await memRes.json()) as { body: string; created_at: string }[];
+        for (const r of memRows) {
+          if (typeof r.body !== 'string') continue;
+          const parsed = parseVisionNote(r.body, r.created_at ?? '');
+          if (parsed) memories.push(parsed);
+        }
+      }
+    } catch {
+      // Proceed with whatever memories loaded (possibly none).
+    }
+
+    const words = keywords(message.body ?? '');
+    const ranked = memories
+      .map((m, i) => ({ m, i, score: relevance(m.label + ' ' + m.description, words) }))
+      .sort((a, b) => b.score - a.score || a.i - b.i);
+    const chosen = ranked.slice(0, MAX_RECOGNIZE_THUMBS).map((x) => x.m);
+    const extras = ranked.slice(MAX_RECOGNIZE_THUMBS, MAX_RECOGNIZE_THUMBS + 15).map((x) => x.m);
+
+    const downloaded = await Promise.all(
+      chosen.map(async (m) => {
+        try {
+          const res = await fetch(`${supabaseUrl}/storage/v1/object/${VISION_BUCKET}/${m.thumbPath}`, {
+            headers: storageHeaders,
+            signal: AbortSignal.timeout(5_000),
+          });
+          if (!res.ok) return { m, base64: '' };
+          const bytes = new Uint8Array(await res.arrayBuffer());
+          if (bytes.length < 16 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return { m, base64: '' };
+          return { m, base64: bytesToBase64(bytes) };
+        } catch {
+          return { m, base64: '' };
+        }
+      }),
+    );
+
+    const images: { mimeType: string; data: string }[] = [{ mimeType: 'image/jpeg', data: visionImage.base64 }];
+    const ctxLines: string[] = ["Image 1 is what Rex's eye sees right now."];
+    if (downloaded.length === 0) {
+      ctxLines.push('Rex has no saved visual memories yet.');
+    } else {
+      for (const item of downloaded) {
+        if (item.base64) {
+          images.push({ mimeType: 'image/jpeg', data: item.base64 });
+          ctxLines.push(
+            `Image ${images.length} is saved visual memory "${item.m.label}": ${item.m.description}`,
+          );
+        } else {
+          ctxLines.push(
+            `Saved visual memory (description only, image unavailable) "${item.m.label}": ${item.m.description}`,
+          );
+        }
+      }
+    }
+    if (extras.length) {
+      ctxLines.push(
+        'Other saved visual memories (text only): ' +
+          extras.map((m) => `"${m.label}" (${clip(m.description, 160)})`).join('; '),
+      );
+    }
+
+    const recognizePrompt =
+      ((message.body ?? 'What is this?').trim().slice(0, 500) || 'What is this?') +
+      '\n\nCompare Image 1 (what your eye sees now) with your saved visual memory images. ' +
+      'If Image 1 matches one of your saved memories, answer with that exact saved label and briefly say why it matches. ' +
+      'If it does not match any saved memory, say clearly that it looks new and briefly describe what you see. ' +
+      'If the image is too blurry, dark, or unclear, say so plainly.';
+    await callRexEngine(recognizePrompt, clip(ctxLines.join('\n'), REX_CONTEXT_CHARS), images);
+    visionResult = { mode: 'recognize', compared: images.length - 1, totalMemories: memories.length };
+  } else if (isRex) {
+    // Forward the verified signed-in user's JWT to the rex-engine gateway.
+    await callRexEngine((message.body ?? '').trim().slice(0, 2000), rexContext);
   } else if (!apiKey) {
     failure = 'gemini_key_missing';
   } else {
@@ -773,7 +1074,7 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
   if (outcome === 'duplicate') {
     return jsonResponse({ ok: true, skipped: 'already_answered' });
   }
-  return jsonResponse({ ok: !failure, replied: true, error_reply: Boolean(failure), reason: failure || undefined, model });
+  return jsonResponse({ ok: !failure, replied: true, error_reply: Boolean(failure), reason: failure || undefined, model, vision: visionResult });
 }
 
 Deno.serve(async (req: Request) => {

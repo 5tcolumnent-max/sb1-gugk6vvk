@@ -9,6 +9,14 @@ import {
 import RexFace from './RexFace';
 import RexTelemetry from './RexTelemetry';
 import RexDropBar from './RexDropBar';
+import {
+  EYE_OFF_NOTICE,
+  FRAME_NOT_READY_NOTICE,
+  VISION_CLIENT_TIMEOUT_MS,
+  parseVisionIntent,
+  type CapturedFrame,
+  type VisionIntent,
+} from '../lib/rexVision';
 import RexFaceMenu from './RexFaceMenu';
 import RexGalleryPanel from './RexGalleryPanel';
 import RexMediaInset from './RexMediaInset';
@@ -365,6 +373,10 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   // panel (RexGalleryPanel) over the face view.
   const [eyeOpen, setEyeOpen] = useState(false);
   const eyeToggleRef = useRef<(() => void) | null>(null);
+  const captureFrameRef = useRef<(() => CapturedFrame | null) | null>(null);
+  const [visionThumbs, setVisionThumbs] = useState<Record<string, string>>({});
+  const [visionNotice, setVisionNotice] = useState<string | null>(null);
+  const [teachLabel, setTeachLabel] = useState('');
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [messages, setMessages] = useState<HubMessage[]>([]);
   const [listening, setListening] = useState(false);
@@ -670,24 +682,60 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   // postHubMessage to the bridge, refetch to agree with the table), for
   // when Flip would rather type — or the microphone can't hear him. The
   // line goes to whoever is selected, exactly like a spoken line.
-  const [draft, setDraft] = useState('');
-  const sendTypedLine = () => {
-    const text = draft.trim();
-    if (!text) return;
-    setDraft('');
-    const msg: HubMessage = { speaker: 'Flip', text, to: selected };
+  type VisionInvokePayload = {
+    image: string;
+    thumb: string;
+    mode: 'teach' | 'recognize';
+    label?: string;
+  };
+
+  // Shared sender for typed lines, spoken lines, and the Teach / What is this?
+  // buttons. When sending to Rex and the message is a visual command, captures
+  // one unmirrored frame from Rex's eye (never turning the eye on automatically).
+  const sendHubLine = (rawText: string, laneOverride?: string, explicitVision?: VisionIntent): boolean => {
+    const text = rawText.trim();
+    if (!text) return false;
+    const lane = laneOverride ?? selected;
+    const intent = lane === 'Rex' ? (explicitVision ?? parseVisionIntent(text)) : null;
+    let frame: CapturedFrame | null = null;
+    let visionPayload: VisionInvokePayload | undefined;
+
+    if (intent) {
+      if (!eyeOpen) {
+        setVisionNotice(EYE_OFF_NOTICE);
+        return false;
+      }
+      frame = captureFrameRef.current?.() ?? null;
+      if (!frame) {
+        setVisionNotice(FRAME_NOT_READY_NOTICE);
+        return false;
+      }
+      visionPayload = {
+        image: frame.image,
+        thumb: frame.thumb,
+        mode: intent.mode,
+        ...(intent.mode === 'teach' ? { label: intent.label } : {}),
+      };
+    }
+
+    setVisionNotice(null);
+    const msg: HubMessage = { speaker: 'Flip', text, to: lane };
     setRexNotice(null);
-    if (selected === 'Rex') {
+    if (lane === 'Rex') {
       msg.localId = 'local-rex:' + String(++rexLocalSequence) + ':' + String(Date.now());
-      rexWaits.set(msg.localId, { deadline: Date.now() + GEMINI_CLIENT_TIMEOUT_MS, local: true });
+      const cap = visionPayload ? VISION_CLIENT_TIMEOUT_MS : GEMINI_CLIENT_TIMEOUT_MS;
+      rexWaits.set(msg.localId, { deadline: Date.now() + cap, local: true });
+      if (frame) {
+        const preview = frame.previewUrl;
+        const lid = msg.localId;
+        setVisionThumbs((prev) => ({ ...prev, [lid]: preview }));
+      }
     }
     pendingRef.current = [...pendingRef.current, msg];
     setMessages((prev) => [...prev, msg]);
-    const lane = selected;
     setHubSendError(null);
     void postHubMessage(lane, text).then(async (saved) => {
       if (!saved.ok) {
-        // Failed saves used to vanish silently; say so instead.
         pendingRef.current = pendingRef.current.filter((m) => m !== msg);
         setMessages((prev) => prev.filter((m) => m !== msg));
         setHubSendError(HUB_SAVE_FAILED);
@@ -695,9 +743,14 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
       }
       if (lane === 'Rex' && msg.localId && saved.id) {
         rexWaitAliases.set(String(saved.id), msg.localId);
+        if (frame) {
+          const preview = frame.previewUrl;
+          const sid = String(saved.id);
+          setVisionThumbs((prev) => ({ ...prev, [sid]: preview }));
+        }
       }
       pendingRef.current = pendingRef.current.filter((m) => m !== msg);
-      if (lane === 'Rex') void askRex(msg, saved.id);
+      if (lane === 'Rex') void askRex(msg, saved.id, visionPayload);
       const rows = await fetchHubMessages();
       if (rows) setMessages(rows);
       if (lane === 'Gemini') void askGemini(saved.id);
@@ -707,6 +760,29 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
         setRexNotice({ key: msg.localId, text: "Rex couldn't answer right now. Your message may not have been saved. Try again." });
       }
     });
+    return true;
+  };
+
+  const [draft, setDraft] = useState('');
+  const sendTypedLine = () => {
+    const text = draft.trim();
+    if (!text) return;
+    if (sendHubLine(text)) setDraft('');
+  };
+
+  const handleTeachButton = () => {
+    const label = teachLabel.trim();
+    if (!label) {
+      setVisionNotice('Type a name for what you are showing Rex first.');
+      return;
+    }
+    if (sendHubLine(`Rex, this is ${label}`, 'Rex', { mode: 'teach', label })) {
+      setTeachLabel('');
+    }
+  };
+
+  const handleRecognizeButton = () => {
+    sendHubLine('Rex, what is this?', 'Rex', { mode: 'recognize' });
   };
 
   // Gemini auto-reply (Dec 31, 2026): after a Gemini-lane line is saved,
@@ -749,17 +825,19 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   // happens — reply, listener reply, error, or the 25-second cap — the face
   // stops showing "thinking". A later reply from rex_listener.py still
   // arrives through the normal poll.
-  const askRex = async (msg: HubMessage, rowId: string | null) => {
+  const askRex = async (msg: HubMessage, rowId: string | null, vision?: VisionInvokePayload) => {
     const key = rexWaitKey(msg);
     let timer: number | undefined;
     try {
       if (!rowId) throw new Error('missing row id');
-      const deadline = rexWaits.get(key)?.deadline ?? Date.now() + GEMINI_CLIENT_TIMEOUT_MS;
+      const defaultCap = vision ? VISION_CLIENT_TIMEOUT_MS : GEMINI_CLIENT_TIMEOUT_MS;
+      const deadline = rexWaits.get(key)?.deadline ?? Date.now() + defaultCap;
       const timeout = new Promise<'timeout'>((resolve) => {
         timer = window.setTimeout(() => resolve('timeout'), Math.max(0, deadline - Date.now()));
       });
       const call = (async () => {
-        const result = await supabase.functions.invoke('rex-gemini', { body: { id: rowId } });
+        const invokeBody = vision ? { id: rowId, ...vision } : { id: rowId };
+        const result = await supabase.functions.invoke('rex-gemini', { body: invokeBody });
         const rows = await fetchHubMessages().catch(() => null);
         return { failed: Boolean(result.error), rows };
       })();
@@ -789,40 +867,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   // agree on what was said. (Extracted unchanged from the Talk button's
   // onresult in Phase 5 so both input modes send identically.)
   const deliverSpokenLine = (transcript: string) => {
-    const text = transcript.trim();
-    if (!text) return;
-    const msg: HubMessage = { speaker: 'Flip', text, to: selected };
-    setRexNotice(null);
-    if (selected === 'Rex') {
-      msg.localId = 'local-rex:' + String(++rexLocalSequence) + ':' + String(Date.now());
-      rexWaits.set(msg.localId, { deadline: Date.now() + GEMINI_CLIENT_TIMEOUT_MS, local: true });
-    }
-    pendingRef.current = [...pendingRef.current, msg];
-    setMessages((prev) => [...prev, msg]);
-    const lane = selected;
-    setHubSendError(null);
-    void postHubMessage(lane, text).then(async (saved) => {
-      if (!saved.ok) {
-        // Failed saves used to vanish silently; say so instead.
-        pendingRef.current = pendingRef.current.filter((m) => m !== msg);
-        setMessages((prev) => prev.filter((m) => m !== msg));
-        setHubSendError(HUB_SAVE_FAILED);
-        return;
-      }
-      if (lane === 'Rex' && msg.localId && saved.id) {
-        rexWaitAliases.set(String(saved.id), msg.localId);
-      }
-      pendingRef.current = pendingRef.current.filter((m) => m !== msg);
-      if (lane === 'Rex') void askRex(msg, saved.id);
-      const rows = await fetchHubMessages();
-      if (rows) setMessages(rows);
-      if (lane === 'Gemini') void askGemini(saved.id);
-    }).catch(() => {
-      if (lane === 'Rex' && msg.localId) {
-        markRexCleared(msg.localId);
-        setRexNotice({ key: msg.localId, text: "Rex couldn't answer right now. Your message may not have been saved. Try again." });
-      }
-    });
+    sendHubLine(transcript);
   };
 
   // ── Open mic engine (Phase 5) ────────────────────────────────────────
@@ -1064,6 +1109,13 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
                 title={speakable ? `Tap to hear ${msg.speaker} speak` : undefined}
                 className={`rounded-2xl rounded-tl-sm ${bubblePad} text-left ${SPEAKER_BUBBLES[msg.speaker] || 'bg-slate-800 text-slate-200'} ${speakable ? 'cursor-pointer' : 'cursor-default'}`}
               >
+                {msg.speaker === 'Flip' && (visionThumbs[msg.id ?? ''] || visionThumbs[msg.localId ?? '']) && (
+                  <img
+                    src={visionThumbs[msg.id ?? ''] || visionThumbs[msg.localId ?? '']}
+                    alt="Photo captured from Rex's eye"
+                    className="mb-1.5 block h-20 w-20 rounded-lg border border-orange-500/40 object-cover"
+                  />
+                )}
                 {msg.text}
                 {msg.to && <span className="ml-2 text-xs opacity-60">to {msg.to}</span>}
                 {speakable && <Volume2 className={`${lg ? 'h-4 w-4' : 'h-3.5 w-3.5'} ml-2 inline opacity-60`} />}
@@ -1270,12 +1322,13 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
 <div className="border-t border-slate-800 pt-4">
 <h3 className="text-base font-bold text-white mb-3">Conversation</h3>
 {renderConversation('lg')}
-        {(geminiWaiting || geminiNotice || hubSendError || visibleRexNotice) && (
+        {(geminiWaiting || geminiNotice || hubSendError || visibleRexNotice || visionNotice) && (
           <div className="mt-3 space-y-1" role="status" aria-live="polite">
             {geminiWaiting && <p className="text-xs text-violet-200">Gemini is thinking…</p>}
             {!geminiWaiting && geminiNotice && <p className="text-xs text-amber-200">{geminiNotice}</p>}
             {hubSendError && <p className="text-xs text-red-300">{hubSendError}</p>}
-{visibleRexNotice && <p className="text-xs text-amber-200">{visibleRexNotice}</p>}
+            {visibleRexNotice && <p className="text-xs text-amber-200">{visibleRexNotice}</p>}
+            {visionNotice && <p className="text-xs text-orange-200">{visionNotice}</p>}
           </div>
         )}
 <p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked, through the bridge to Luna — and her replies land back here on their own, spoken out loud when Listen is on.</p>
@@ -1305,12 +1358,13 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
 <p className="mb-3 text-xs text-slate-400">Talking to: <span className="font-bold text-sky-300">{selected}</span> — tap a face to switch.</p>
 {selected === 'Nori' && (<p className="mb-3 text-xs text-teal-200/80">Nori has no direct pipe into the Hub. Your words to her travel through Luna, and her replies arrive relayed through Luna — labeled as hers, in her lane.</p>)}
 {renderConversation('sm')}
-{(geminiWaiting || geminiNotice || hubSendError || visibleRexNotice) && (
+{(geminiWaiting || geminiNotice || hubSendError || visibleRexNotice || visionNotice) && (
 <div className="mt-3 space-y-1" role="status" aria-live="polite">
   {geminiWaiting && <p className="text-xs text-violet-200">Gemini is thinking…</p>}
   {!geminiWaiting && geminiNotice && <p className="text-xs text-amber-200">{geminiNotice}</p>}
   {hubSendError && <p className="text-xs text-red-300">{hubSendError}</p>}
-{visibleRexNotice && <p className="text-xs text-amber-200">{visibleRexNotice}</p>}
+  {visibleRexNotice && <p className="text-xs text-amber-200">{visibleRexNotice}</p>}
+  {visionNotice && <p className="text-xs text-orange-200">{visionNotice}</p>}
 </div>
 )}
 <p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked, through the bridge to Luna — and her replies land back here on their own, spoken out loud when Listen is on.</p>
@@ -1375,6 +1429,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
               faceInset={<RexFace state={rexState} size={64} />}
               onEyeChange={setEyeOpen}
               eyeToggleRef={eyeToggleRef}
+              captureFrameRef={captureFrameRef}
             />
             {/* Rex's media inset (face-card fix batch, Dec 29, 2026):
                 the media display on the face card, eye-style — a
@@ -1397,7 +1452,41 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
               bottom bar, below the face, the eye toggle and the mic
               emblem, so typing face-to-face with Rex never covers
               any of them. */}
-          <div className="flex flex-none items-center gap-2 border-t border-slate-800 px-4 py-3">
+          <div className="flex flex-none flex-col gap-2 border-t border-slate-800 px-4 py-3">
+            {(visionNotice || visibleRexNotice || hubSendError) && (
+              <div className="space-y-0.5 text-center" role="status" aria-live="polite">
+                {visionNotice && <p className="text-xs text-orange-200">{visionNotice}</p>}
+                {visibleRexNotice && <p className="text-xs text-amber-200">{visibleRexNotice}</p>}
+                {hubSendError && <p className="text-xs text-red-300">{hubSendError}</p>}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <form
+                onSubmit={(e) => { e.preventDefault(); handleTeachButton(); }}
+                className="flex flex-1 min-w-[200px] items-center gap-1.5"
+              >
+                <input
+                  value={teachLabel}
+                  onChange={(e) => setTeachLabel(e.target.value)}
+                  placeholder="Label to teach (e.g. controller)…"
+                  aria-label="Object name to teach Rex"
+                  className="flex-1 min-w-0 rounded-xl bg-slate-800/90 border border-orange-500/30 px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-orange-400/60"
+                />
+                <button
+                  type="submit"
+                  className="shrink-0 rounded-xl bg-orange-600/80 border border-orange-400/40 px-3 py-1.5 text-xs font-bold text-white hover:bg-orange-600 transition-colors"
+                >
+                  Teach
+                </button>
+              </form>
+              <button
+                type="button"
+                onClick={handleRecognizeButton}
+                className="shrink-0 rounded-xl bg-slate-800 border border-orange-500/40 px-3 py-1.5 text-xs font-bold text-orange-100 hover:bg-slate-700/80 transition-colors"
+              >
+                What is this?
+              </button>
+            </div>
             <form
               onSubmit={(e) => { e.preventDefault(); sendTypedLine(); }}
               className="flex flex-1 items-center gap-2"
