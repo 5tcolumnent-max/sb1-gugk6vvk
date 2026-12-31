@@ -71,7 +71,20 @@ const LANE_AVATARS: Record<string, { src: string; path: string; position: string
   Gemini: { src: assetUrl('assets/luna-team-banner.webp'), path: 'assets/luna-team-banner.webp', position: '97% 50%' },
 };
 
-type HubMessage = { speaker: string; text: string; to?: string; id?: string };
+type HubMessage = { speaker: string; text: string; to?: string; id?: string; createdAt?: string; localId?: string };
+
+// Rex's face stops "thinking" when his reply arrives, or when the request
+// fails or reaches the 25-second limit. A local key ties the pending line
+// to the saved bridge row so saving doesn't restart the timer.
+const rexWaitAliases = new Map<string, string>();
+const rexWaits = new Map<string, { deadline: number; local: boolean }>();
+let rexLocalSequence = 0;
+
+function rexWaitKey(msg: HubMessage): string {
+  if (msg.localId) return msg.localId;
+  if (msg.id) return rexWaitAliases.get(String(msg.id)) ?? 'row:' + String(msg.id);
+  return 'unknown';
+}
 
 // ── Luna Hub live wiring (Phase 1, Dec 17, 2026) ─────────────────────────
 // The conversation travels through the Luna Bridge: every message is a row
@@ -100,7 +113,7 @@ function hubLaneFromTitle(title: string): string {
 
 function hubRowToMessage(row: HubRow): HubMessage {
   const lane = hubLaneFromTitle(row.title);
-  if (row.author === 'flip') return { speaker: 'Flip', text: row.body, to: lane, id: row.id };
+  if (row.author === 'flip') return { speaker: 'Flip', text: row.body, to: lane, id: row.id, createdAt: row.created_at };
   return { speaker: lane, text: row.body, id: row.id };
 }
 
@@ -142,7 +155,7 @@ async function postHubMessage(lane: string, text: string): Promise<{ ok: boolean
   });
   if (error) return { ok: false, id: null };
   let id: string | null = null;
-  if (lane === 'Gemini') {
+  if (lane === 'Gemini' || lane === 'Rex') {
     // note_key is unique per line, so it finds the row just saved even if
     // the insert itself did not return it.
     const { data } = await hubDb.from('bridge_notes').select('id').eq('note_key', noteKey).limit(1);
@@ -157,6 +170,12 @@ async function postHubMessage(lane: string, text: string): Promise<{ ok: boolean
 // Gemini 20 seconds.
 const GEMINI_CLIENT_TIMEOUT_MS = 25_000;
 const GEMINI_NO_ANSWER = "Gemini couldn't answer right now. Try again.";
+const REX_NO_ANSWER = "Rex couldn't answer right now. Try again.";
+
+function rexReplyArrived(rows: HubMessage[], key: string): boolean {
+  const index = rows.findIndex((m) => m.speaker === 'Flip' && m.to === 'Rex' && rexWaitKey(m) === key);
+  return index >= 0 && rows.slice(index + 1).some((m) => m.speaker === 'Rex');
+}
 const HUB_SAVE_FAILED = 'Your message could not be saved to the bridge. Please try again.';
 
 const SPEAKER_BUBBLES: Record<string, string> = {
@@ -410,6 +429,11 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   const [geminiNotice, setGeminiNotice] = useState<string | null>(null);
   const [hubSendError, setHubSendError] = useState<string | null>(null);
   const geminiWaitRef = useRef(0);
+  const [rexCleared, setRexCleared] = useState<Record<string, boolean>>({});
+  const [rexNotice, setRexNotice] = useState<{ key: string; text: string } | null>(null);
+  const markRexCleared = (key: string) => {
+    setRexCleared((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+  };
 
   // ── Phase 2: speak-on-arrival ──────────────────────────────────────────
   // seenIdsRef holds the bridge row ids this panel has already accounted
@@ -652,6 +676,11 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     if (!text) return;
     setDraft('');
     const msg: HubMessage = { speaker: 'Flip', text, to: selected };
+    setRexNotice(null);
+    if (selected === 'Rex') {
+      msg.localId = 'local-rex:' + String(++rexLocalSequence) + ':' + String(Date.now());
+      rexWaits.set(msg.localId, { deadline: Date.now() + GEMINI_CLIENT_TIMEOUT_MS, local: true });
+    }
     pendingRef.current = [...pendingRef.current, msg];
     setMessages((prev) => [...prev, msg]);
     const lane = selected;
@@ -664,10 +693,19 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
         setHubSendError(HUB_SAVE_FAILED);
         return;
       }
+      if (lane === 'Rex' && msg.localId && saved.id) {
+        rexWaitAliases.set(String(saved.id), msg.localId);
+      }
       pendingRef.current = pendingRef.current.filter((m) => m !== msg);
+      if (lane === 'Rex') void askRex(msg, saved.id);
       const rows = await fetchHubMessages();
       if (rows) setMessages(rows);
       if (lane === 'Gemini') void askGemini(saved.id);
+    }).catch(() => {
+      if (lane === 'Rex' && msg.localId) {
+        markRexCleared(msg.localId);
+        setRexNotice({ key: msg.localId, text: "Rex couldn't answer right now. Your message may not have been saved. Try again." });
+      }
     });
   };
 
@@ -707,6 +745,44 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     }
   };
 
+  // Rex auto-reply: the same function answers Rex's lane as Rex. Whatever
+  // happens — reply, listener reply, error, or the 25-second cap — the face
+  // stops showing "thinking". A later reply from rex_listener.py still
+  // arrives through the normal poll.
+  const askRex = async (msg: HubMessage, rowId: string | null) => {
+    const key = rexWaitKey(msg);
+    let timer: number | undefined;
+    try {
+      if (!rowId) throw new Error('missing row id');
+      const deadline = rexWaits.get(key)?.deadline ?? Date.now() + GEMINI_CLIENT_TIMEOUT_MS;
+      const timeout = new Promise<'timeout'>((resolve) => {
+        timer = window.setTimeout(() => resolve('timeout'), Math.max(0, deadline - Date.now()));
+      });
+      const call = (async () => {
+        const result = await supabase.functions.invoke('rex-gemini', { body: { id: rowId } });
+        const rows = await fetchHubMessages().catch(() => null);
+        return { failed: Boolean(result.error), rows };
+      })();
+      const outcome = await Promise.race([call, timeout]);
+      if (outcome === 'timeout') throw new Error('timeout');
+      if (outcome.rows) {
+        const rows = outcome.rows;
+        setMessages(() => {
+          const pending = pendingRef.current;
+          return pending.length ? [...rows, ...pending] : rows;
+        });
+      }
+      if (outcome.failed && !(outcome.rows && rexReplyArrived(outcome.rows, key))) {
+        setRexNotice({ key, text: REX_NO_ANSWER });
+      }
+    } catch {
+      setRexNotice({ key, text: REX_NO_ANSWER });
+    } finally {
+      if (timer !== undefined) window.clearTimeout(timer);
+      markRexCleared(key);
+    }
+  };
+
   // One road for every spoken line, Talk button or open mic: render
   // Flip's line now as pending, post it to the bridge for the selected
   // lane, then pull the bridge copy back so the panel and the table
@@ -716,6 +792,11 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     const text = transcript.trim();
     if (!text) return;
     const msg: HubMessage = { speaker: 'Flip', text, to: selected };
+    setRexNotice(null);
+    if (selected === 'Rex') {
+      msg.localId = 'local-rex:' + String(++rexLocalSequence) + ':' + String(Date.now());
+      rexWaits.set(msg.localId, { deadline: Date.now() + GEMINI_CLIENT_TIMEOUT_MS, local: true });
+    }
     pendingRef.current = [...pendingRef.current, msg];
     setMessages((prev) => [...prev, msg]);
     const lane = selected;
@@ -728,10 +809,19 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
         setHubSendError(HUB_SAVE_FAILED);
         return;
       }
+      if (lane === 'Rex' && msg.localId && saved.id) {
+        rexWaitAliases.set(String(saved.id), msg.localId);
+      }
       pendingRef.current = pendingRef.current.filter((m) => m !== msg);
+      if (lane === 'Rex') void askRex(msg, saved.id);
       const rows = await fetchHubMessages();
       if (rows) setMessages(rows);
       if (lane === 'Gemini') void askGemini(saved.id);
+    }).catch(() => {
+      if (lane === 'Rex' && msg.localId) {
+        markRexCleared(msg.localId);
+        setRexNotice({ key: msg.localId, text: "Rex couldn't answer right now. Your message may not have been saved. Try again." });
+      }
     });
   };
 
@@ -1062,11 +1152,47 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   // this panel: activeSpeaker (a Rex utterance's actual start/end),
   // the mic's `listening` state, and whether Flip's latest line to Rex
   // is still waiting on Rex's reply on the bridge. Model: ../lib/rexFace.
+  let waitingRexMessage: HubMessage | null = null;
+  if (awaitingRexReply(messages)) {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].speaker === 'Flip') {
+        waitingRexMessage = messages[i];
+        break;
+      }
+    }
+  }
+  const rexKey = waitingRexMessage ? rexWaitKey(waitingRexMessage) : null;
+  const rexCreatedAt = waitingRexMessage?.createdAt;
+  const rexAlreadyCleared = Boolean(rexKey && rexCleared[rexKey]);
+  useEffect(() => {
+    if (!rexKey || rexAlreadyCleared) return;
+    let wait = rexWaits.get(rexKey);
+    if (!wait) {
+      const now = Date.now();
+      const created = rexCreatedAt ? Date.parse(rexCreatedAt) : NaN;
+      const remaining = Number.isFinite(created)
+        ? Math.min(GEMINI_CLIENT_TIMEOUT_MS, Math.max(0, created + GEMINI_CLIENT_TIMEOUT_MS - now))
+        : GEMINI_CLIENT_TIMEOUT_MS;
+      wait = { deadline: now + remaining, local: false };
+      rexWaits.set(rexKey, wait);
+    }
+    const current = wait;
+    const timer = window.setTimeout(() => {
+      setRexCleared((prev) => (prev[rexKey] ? prev : { ...prev, [rexKey]: true }));
+      if (current.local) {
+        setRexNotice((prev) => prev ?? { key: rexKey, text: REX_NO_ANSWER });
+      }
+    }, Math.max(0, current.deadline - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [rexKey, rexCreatedAt, rexAlreadyCleared]);
+
   const rexState = rexFaceState({
     activeSpeaker,
     micListening: listening,
-    awaitingRexReply: awaitingRexReply(messages),
+    awaitingRexReply: Boolean(rexKey && !rexCleared[rexKey]),
   });
+  const visibleRexNotice = rexNotice && !rexReplyArrived(messages, rexNotice.key) ? rexNotice.text : null;
+
 
   return (
     <div
@@ -1144,11 +1270,12 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
 <div className="border-t border-slate-800 pt-4">
 <h3 className="text-base font-bold text-white mb-3">Conversation</h3>
 {renderConversation('lg')}
-        {(geminiWaiting || geminiNotice || hubSendError) && (
+        {(geminiWaiting || geminiNotice || hubSendError || visibleRexNotice) && (
           <div className="mt-3 space-y-1" role="status" aria-live="polite">
             {geminiWaiting && <p className="text-xs text-violet-200">Gemini is thinking…</p>}
             {!geminiWaiting && geminiNotice && <p className="text-xs text-amber-200">{geminiNotice}</p>}
             {hubSendError && <p className="text-xs text-red-300">{hubSendError}</p>}
+{visibleRexNotice && <p className="text-xs text-amber-200">{visibleRexNotice}</p>}
           </div>
         )}
 <p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked, through the bridge to Luna — and her replies land back here on their own, spoken out loud when Listen is on.</p>
@@ -1178,11 +1305,12 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
 <p className="mb-3 text-xs text-slate-400">Talking to: <span className="font-bold text-sky-300">{selected}</span> — tap a face to switch.</p>
 {selected === 'Nori' && (<p className="mb-3 text-xs text-teal-200/80">Nori has no direct pipe into the Hub. Your words to her travel through Luna, and her replies arrive relayed through Luna — labeled as hers, in her lane.</p>)}
 {renderConversation('sm')}
-{(geminiWaiting || geminiNotice || hubSendError) && (
+{(geminiWaiting || geminiNotice || hubSendError || visibleRexNotice) && (
 <div className="mt-3 space-y-1" role="status" aria-live="polite">
   {geminiWaiting && <p className="text-xs text-violet-200">Gemini is thinking…</p>}
   {!geminiWaiting && geminiNotice && <p className="text-xs text-amber-200">{geminiNotice}</p>}
   {hubSendError && <p className="text-xs text-red-300">{hubSendError}</p>}
+{visibleRexNotice && <p className="text-xs text-amber-200">{visibleRexNotice}</p>}
 </div>
 )}
 <p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked, through the bridge to Luna — and her replies land back here on their own, spoken out loud when Listen is on.</p>
