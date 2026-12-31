@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FileAudio, FileVideo, Images, X } from 'lucide-react';
-import { supabase } from '../lib/supabase';
-import { parseGalleryRows } from '../lib/rexBank';
+import { loadGalleryItems, type GalleryItem } from '../lib/rexBank';
 import {
   faceMediaCaption,
   faceMediaTap,
@@ -36,10 +35,6 @@ import {
  * new service, nothing uploaded or recorded, ever.
  */
 
-const mediaDb = supabase as unknown as {
-  from: (table: string) => any;
-};
-
 const POLL_MS = 30000;
 
 export default function RexMediaInset({
@@ -48,18 +43,14 @@ export default function RexMediaInset({
   /** Opens Rex's gallery & files panel (the face menu's lines). */
   onOpenGallery: () => void;
 }) {
-  const [items, setItems] = useState<ReturnType<typeof parseGalleryRows>>([]);
+  const [items, setItems] = useState<GalleryItem[]>([]);
   const [view, setView] = useState<FaceMediaView>('inset');
   const mountedRef = useRef(true);
 
   const refresh = useCallback(async () => {
-    const { data, error } = await mediaDb
-      .from('bridge_files')
-      .select('workspace_path, file_name, description, file_kind, created_at')
-      .order('created_at', { ascending: false })
-      .limit(200);
-    if (!mountedRef.current || error || !data) return;
-    setItems(parseGalleryRows(data));
+    const data = await loadGalleryItems();
+    if (!mountedRef.current || !data) return;
+    setItems(data);
   }, []);
 
   useEffect(() => {
@@ -118,6 +109,9 @@ export default function RexMediaInset({
         )}
         {item.kind === 'audio' && (
           <audio src={item.pointer} controls className="mt-2 w-full" />
+        )}
+        {item.kind === 'image' && (
+          <img src={item.pointer} alt={item.name} className="mt-2 max-h-[60dvh] w-full rounded-lg border border-slate-700/60 bg-black object-contain" />
         )}
       </div>
     );

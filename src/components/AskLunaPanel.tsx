@@ -76,6 +76,12 @@ const ANSWER_KEY_PREFIX = 'askluna:a:';
 const LANE_TITLE = 'ask-luna:Luna';
 const MAX_QUESTION_CHARS = 2000;
 const POLL_MS = 20000;
+// Luna's side is down (Dec 31, 2026): a question with no answer after this
+// long is shown as "offline, no reply yet" instead of waiting forever. The
+// question stays on the bridge, so Luna still gets it when she is back.
+const OFFLINE_AFTER_MS = 75_000;
+const OFFLINE_NOTICE =
+  "Luna's side is offline. Your message is saved on the bridge. No reply yet.";
 
 interface BridgeRow {
   id: string;
@@ -132,6 +138,14 @@ export default function AskLunaPanel() {
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const mountedRef = useRef(true);
+  const [now, setNow] = useState(() => Date.now());
+
+  // Re-render every 5 seconds so a waiting question turns into the
+  // offline notice once OFFLINE_AFTER_MS has passed.
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 5000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const refresh = useCallback(async () => {
     const { data, error } = await bridgeDb
@@ -295,6 +309,14 @@ export default function AskLunaPanel() {
                       Luna:
                     </span>{' '}
                     {p.answer}
+                  </p>
+                ) : now - Date.parse(p.askedAt) >= OFFLINE_AFTER_MS ? (
+                  <p className="mt-1 leading-relaxed text-amber-200 bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2">
+                    <span className="mr-2 rounded-full border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide">
+                      Offline
+                    </span>
+                    {OFFLINE_NOTICE} If Luna answers later, her reply
+                    still lands here.
                   </p>
                 ) : (
                   <p className="mt-1 leading-relaxed text-amber-200/80">

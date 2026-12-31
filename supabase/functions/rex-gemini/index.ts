@@ -431,10 +431,35 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
     return jsonResponse({ ok: false, error: 'reply_lookup_failed' }, 502);
   }
 
-  const insertReply = async (text: string): Promise<'inserted' | 'duplicate' | 'failed'> => {
-    const res = await fetch(`${supabaseUrl}/rest/v1/bridge_notes`, {
+  // Phone push (Dec 31, 2026 sweep fix): after a reply is saved, ask the
+  // rex-notify function to send one Web Push for that reply row, forwarding
+  // the signed-in user's own Authorization header so rex-notify's
+  // signed-in-only check still applies. Only a freshly inserted reply is
+  // pushed (duplicates and skips never are), so there is one push per reply.
+  // A push failure never changes the reply itself.
+  const pushReply = async (replyId: string | null): Promise<void> => {
+    if (!replyId) return;
+    try {
+      const res = await fetch(`${supabaseUrl}/functions/v1/rex-notify`, {
+        method: 'POST',
+        headers: {
+          Authorization: auth,
+          apikey: publishableKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ hub_row_id: replyId }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!res.ok) console.error('rex-notify push failed', res.status);
+    } catch (err) {
+      console.error('rex-notify push error', err instanceof Error ? err.message : err);
+    }
+  };
+
+  const insertReply = async (text: string): Promise<{ outcome: 'inserted' | 'duplicate' | 'failed'; id: string | null }> => {
+    const res = await fetch(`${supabaseUrl}/rest/v1/bridge_notes?select=id`, {
       method: 'POST',
-      headers: { ...dbHeaders, Prefer: 'return=minimal' },
+      headers: { ...dbHeaders, Prefer: 'return=representation' },
       body: JSON.stringify({
         source_chat: 'main',
         author: replyAuthor,
@@ -444,9 +469,18 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
         body: text,
       }),
     });
-    if (res.ok) return 'inserted';
-    if (res.status === 409) return 'duplicate';
-    return 'failed';
+    if (res.ok) {
+      let id: string | null = null;
+      try {
+        const rows = (await res.json()) as { id?: string }[];
+        id = Array.isArray(rows) && rows[0]?.id ? String(rows[0].id) : null;
+      } catch {
+        id = null;
+      }
+      return { outcome: 'inserted', id };
+    }
+    if (res.status === 409) return { outcome: 'duplicate', id: null };
+    return { outcome: 'failed', id: null };
   };
 
   // ── Web lookup and page reading for Rex ─────────────────────────
@@ -1067,13 +1101,15 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
       return jsonResponse({ ok: false, error: 'reply_lookup_failed' }, 502);
     }
   }
-  const outcome = await insertReply(failure ? errorReply : answer);
+  const inserted = await insertReply(failure ? errorReply : answer);
+  const outcome = inserted.outcome;
   if (outcome === 'failed') {
     return jsonResponse({ ok: false, error: 'reply_insert_failed', reason: failure || undefined }, 502);
   }
   if (outcome === 'duplicate') {
     return jsonResponse({ ok: true, skipped: 'already_answered' });
   }
+  await pushReply(inserted.id);
   return jsonResponse({ ok: !failure, replied: true, error_reply: Boolean(failure), reason: failure || undefined, model, vision: visionResult });
 }
 

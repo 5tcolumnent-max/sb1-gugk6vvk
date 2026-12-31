@@ -157,6 +157,8 @@ interface MediaAttachment {
   name: string;
   dataUrl: string;
   size: number;
+  /** The original file, uploaded to the private evidence bucket on submit. */
+  file?: File;
 }
 
 const MEDIA_TYPES = [
@@ -183,6 +185,7 @@ function EvidenceModal({ onClose, userId }: { onClose: () => void; userId: strin
   const overlayRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pendingMediaType, setPendingMediaType] = useState<MediaAttachment['type'] | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const handleMediaClick = (type: MediaAttachment['type'], accept: string) => {
     setPendingMediaType(type);
@@ -205,6 +208,7 @@ function EvidenceModal({ onClose, userId }: { onClose: () => void; userId: strin
         name: file.name,
         dataUrl,
         size: file.size,
+        file,
       }]);
       setPendingMediaType(null);
     };
@@ -218,10 +222,35 @@ function EvidenceModal({ onClose, userId }: { onClose: () => void; userId: strin
   const handleSubmit = async () => {
     if (!description.trim()) return;
     setSubmitting(true);
+    setSubmitError(null);
     const now = new Date().toISOString();
 
+    // Upload each attachment to the private, owner-only 'rex-evidence'
+    // bucket (Dec 31, 2026 sweep fix). The stored object paths go into the
+    // audit log entry, so the files can be found again later.
+    const storedPaths: string[] = [];
+    const failedNames: string[] = [];
+    const bundleId = crypto.randomUUID();
+    for (const att of attachments) {
+      if (!att.file) { failedNames.push(att.name); continue; }
+      const safeName = att.name.replace(/[^A-Za-z0-9._-]+/g, '_').slice(-80) || 'file';
+      const path = `${userId}/${bundleId}/${att.id}-${safeName}`;
+      const { error: uploadError } = await supabase.storage
+        .from('rex-evidence')
+        .upload(path, att.file, { contentType: att.file.type || undefined, upsert: false });
+      if (uploadError) failedNames.push(att.name);
+      else storedPaths.push(`rex-evidence/${path}`);
+    }
+    if (failedNames.length > 0) {
+      setSubmitting(false);
+      setSubmitError(
+        `Could not save ${failedNames.length === 1 ? 'this attachment' : 'these attachments'}: ${failedNames.join(', ')}. Nothing was logged — remove the failed file or try again.`,
+      );
+      return;
+    }
+
     const attachmentSummary = attachments.length > 0
-      ? ` | Attachments (${attachments.length}): ${attachments.map(a => `${a.type.toUpperCase()}:${a.name}`).join(', ')}`
+      ? ` | Attachments (${attachments.length}): ${attachments.map((a, i) => `${a.type.toUpperCase()}:${a.name}${storedPaths[i] ? ` [stored: ${storedPaths[i]}]` : ''}`).join(', ')}`
       : '';
 
     await supabase.from('audit_log_entries').insert({
@@ -231,6 +260,7 @@ function EvidenceModal({ onClose, userId }: { onClose: () => void; userId: strin
       detail: `[HIGH-PRIORITY EVIDENCE] Timestamp: ${new Date(timestamp).toLocaleString()} — ${description.trim()}${attachmentSummary}`,
       severity: 'critical',
       entity_type: 'evidence',
+      entity_id: storedPaths.length > 0 ? storedPaths.join(' | ') : null,
     });
 
     setSubmitting(false);
@@ -411,6 +441,9 @@ function EvidenceModal({ onClose, userId }: { onClose: () => void; userId: strin
                 />
               </div>
 
+              {submitError && (
+                <p className="text-xs text-red-300" role="alert">{submitError}</p>
+              )}
               <div className="flex items-center gap-3 pt-1">
                 <button
                   onClick={onClose}

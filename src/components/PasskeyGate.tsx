@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { isPasskeySupported, registerPasskey, authenticateWithPasskey } from '../lib/passkey';
+import { isPasskeySupported, registerPasskey, authenticateWithPasskey, getPasskeyStatus as getServerPasskeyStatus } from '../lib/passkey';
 import { Fingerprint, ShieldCheck, Loader2, KeyRound, AlertTriangle, CheckCircle2 } from 'lucide-react';
 
 type GateState = 'checking' | 'ready' | 'verifying' | 'error';
@@ -10,15 +10,28 @@ export default function PasskeyGate({ children, mode, onVerified, onSkip }: { ch
   const [hasPasskey, setHasPasskey] = useState(false);
   const [isSettingUp, setIsSettingUp] = useState(false);
 
+  const [legacyLocal, setLegacyLocal] = useState(false);
+
   useEffect(() => {
+    let cancelled = false;
     if (!isPasskeySupported()) {
       setGateState('error');
-      setErrorMessage('This device or browser does not support passkeys. Use Google or email sign-in instead.');
+      setErrorMessage('This device or browser does not support passkeys. Continue without fingerprint to use your email or Google sign-in.');
       return;
     }
-    const stored = localStorage.getItem('rex.passkey.credentialId.v1');
-    setHasPasskey(Boolean(stored));
-    setGateState('ready');
+    // Enrollment now comes from the server (passkey edge function), not
+    // from localStorage.
+    void getServerPasskeyStatus().then((status) => {
+      if (cancelled) return;
+      setHasPasskey(status.enrolled);
+      setLegacyLocal(status.legacyLocalEnrollment && !status.enrolled);
+      setGateState('ready');
+    }).catch(() => {
+      if (cancelled) return;
+      setHasPasskey(false);
+      setGateState('ready');
+    });
+    return () => { cancelled = true; };
   }, []);
 
   const handleVerify = async () => {
@@ -83,7 +96,7 @@ export default function PasskeyGate({ children, mode, onVerified, onSkip }: { ch
           <h1 className="mt-4 text-xl font-semibold text-white">Sign-in blocked</h1>
           <p className="mt-2 text-sm text-slate-400">{errorMessage}</p>
           <button
-            onClick={() => setGateState('ready')}
+            onClick={() => { setGateState('ready'); (onSkip ?? onVerified)?.(); }}
             className="mt-6 w-full rounded-lg bg-cyan-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-400"
           >
             Continue without fingerprint
@@ -108,10 +121,10 @@ export default function PasskeyGate({ children, mode, onVerified, onSkip }: { ch
             Sign in with fingerprint
           </button>
           <button
-            onClick={() => setGateState('ready')}
+            onClick={() => { setGateState('ready'); (onSkip ?? onVerified)?.(); }}
             className="mt-3 w-full rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-medium text-slate-300 hover:bg-slate-800"
           >
-            Use another sign-in method
+            Continue without fingerprint
           </button>
         </div>
       </div>
@@ -126,6 +139,11 @@ export default function PasskeyGate({ children, mode, onVerified, onSkip }: { ch
         <p className="mt-2 text-sm text-slate-400">
           Add a fingerprint to this device for faster, more secure sign-in. You can skip this and use Google or email instead.
         </p>
+        {legacyLocal && (
+          <p className="mt-4 text-sm text-amber-300">
+            This device had an older fingerprint setup that was only saved on the phone. Set it up once more so the server can verify it.
+          </p>
+        )}
         {errorMessage && <p className="mt-4 text-sm text-red-400">{errorMessage}</p>}
         <button
           onClick={handleSetup}

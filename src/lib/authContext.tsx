@@ -47,6 +47,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         try {
                 const status = await getPasskeyStatus();
                 setPasskeyCount(status.count);
+                // Server-verified enrollment (Dec 31, 2026). If the passkey
+                // server cannot be reached, never block: fall through as
+                // not enrolled, and setup can be skipped.
                 setPasskeyStatus(status.enrolled ? 'required' : 'not-enrolled');
         } catch {
                 setPasskeyCount(0);

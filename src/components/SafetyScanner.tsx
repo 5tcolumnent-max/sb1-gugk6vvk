@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/authContext';
+import SimulatedBadge from './SimulatedBadge';
 
 type HazardLevel = 'low' | 'medium' | 'high' | 'critical';
 type ScanStatus = 'idle' | 'uploading' | 'processing' | 'complete' | 'error';
@@ -285,31 +286,16 @@ export default function SafetyScanner() {
       scanId,
       imageName: uploadedFile?.name || 'simulated-input.tif',
       scannedAt: new Date().toISOString(),
-      sampleLabel: label,
       ...template,
+      // The label Flip typed (or the file name) wins over the template's
+      // own sample label (prop-overwrite bug, sweep Dec 31, 2026).
+      sampleLabel: label,
       confidencePct: template.confidencePct + Math.round((Math.random() - 0.5) * 8),
     };
 
-    if (session) {
-      const { data } = await supabase.from('safety_scan_results').insert({
-        user_id: session.user.id,
-        scan_id: scanId,
-        sample_label: label,
-        image_name: newResult.imageName,
-        image_size_bytes: uploadedFile?.size || 0,
-        hazard_level: newResult.hazardLevel,
-        confidence_pct: newResult.confidencePct,
-        pathogen_detected: newResult.pathogenDetected,
-        pathogen_class: newResult.pathogenClass,
-        morphology_signatures: newResult.morphologySignatures,
-        gram_stain: newResult.gramStain,
-        motility: newResult.motility,
-        shape: newResult.shape,
-        notes: newResult.notes,
-        analyst: newResult.analyst,
-        status: newResult.status,
-      }).select().maybeSingle();
-    }
+    // Simulated results stay in memory only (Dec 31, 2026): they are no
+    // longer written to safety_scan_results, so the table never gains
+    // made-up scans. Existing rows are left untouched.
 
     setResults(prev => [newResult, ...prev]);
     setScanStatus('complete');
@@ -337,6 +323,7 @@ export default function SafetyScanner() {
 
   return (
     <div className="space-y-4 md:space-y-6">
+      <SimulatedBadge needs="Every scan result here is picked at random from sample templates, not analyzed. Real results need a microscope image analysis model connected to this panel. Simulated scans are kept on this screen only and are not saved." />
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
         <div className="bg-slate-800/30 border border-slate-700/40 rounded-xl p-4">
           <p className="text-[10px] text-slate-500 uppercase tracking-wider">Scans Run</p>

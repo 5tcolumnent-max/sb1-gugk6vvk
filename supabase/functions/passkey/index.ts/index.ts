@@ -24,7 +24,7 @@ const corsHeaders = {
 
 const supabase = createClient(
   Deno.env.get('SUPABASE_URL') ?? '',
-  Deno.env.get('REX_SERVICE_ROLE_KEY') ?? '',
+  Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? Deno.env.get('REX_SERVICE_ROLE_KEY') ?? '',
   );
 
 function json(data: unknown, status = 200): Response {
@@ -61,7 +61,7 @@ async function getAuthedUser(req: Request): Promise<AuthedUser | null> {
 
 async function storeChallenge(userId: string, type: 'registration' | 'authentication', challenge: string): Promise<void> {
   const expiresAt = new Date(Date.now() + CHALLENGE_TTL_MS).toISOString();
-  await supabase.from('passkey_challenges').delete().eq('user_id', userId).eq('type', type);const { error } = await supabase.from('passkey_challenges').insert({ user_id: userId, challenge, type, 
+  await supabase.from('passkey_challenges').delete().eq('user_id', userId).eq('type', type);const { error } = await supabase.from('passkey_challenges').insert({ user_id: userId, challenge, type, expires_at: expiresAt, 
                                                                                                                                                                 });
   if (error) throw new Error('Could not store the passkey challenge.');
 }

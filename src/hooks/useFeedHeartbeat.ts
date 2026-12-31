@@ -1,5 +1,10 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { supabase } from '../services/supabase';
+import { supabase as typedSupabase } from '../lib/supabase';
+
+// Same shared client as the rest of the app (persistSession: false), so there is
+// only one GoTrueClient. Untyped alias because feed_heartbeats is not in the
+// generated Database types yet.
+const supabase = typedSupabase as unknown as { from: (table: string) => any };
 
 export type HeartbeatStatus = 'online' | 'degraded' | 'offline' | 'reconnecting';
 

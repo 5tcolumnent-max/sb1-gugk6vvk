@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { FileAudio, FileQuestion, FileVideo, X } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { FileAudio, FileQuestion, FileVideo, Image as ImageIcon, X } from 'lucide-react';
 import {
   GALLERY_EMPTY_TEXT,
-  parseGalleryRows,
+  loadGalleryItems,
   type GalleryItem,
 } from '../lib/rexBank';
 
@@ -45,10 +44,6 @@ import {
  * Rex's gallery yet" — there is no sample media, ever.
  */
 
-const galleryDb = supabase as unknown as {
-  from: (table: string) => any;
-};
-
 const POLL_MS = 30000;
 
 type LoadState =
@@ -59,6 +54,7 @@ type LoadState =
 function KindIcon({ kind }: { kind: GalleryItem['kind'] }) {
   if (kind === 'video') return <FileVideo className="h-5 w-5 text-orange-300" />;
   if (kind === 'audio') return <FileAudio className="h-5 w-5 text-orange-300" />;
+  if (kind === 'image') return <ImageIcon className="h-5 w-5 text-orange-300" />;
   return <FileQuestion className="h-5 w-5 text-slate-400" />;
 }
 
@@ -70,13 +66,9 @@ export default function RexGalleryPanel({ onClose }: { onClose: () => void }) {
   const mountedRef = useRef(true);
 
   const refresh = useCallback(async () => {
-    const { data, error } = await galleryDb
-      .from('bridge_files')
-      .select('workspace_path, file_name, description, file_kind, created_at')
-      .order('created_at', { ascending: false })
-      .limit(200);
+    const data = await loadGalleryItems();
     if (!mountedRef.current) return;
-    if (error || !data) {
+    if (!data) {
       setLoad({
         kind: 'unavailable',
         message:
@@ -85,7 +77,7 @@ export default function RexGalleryPanel({ onClose }: { onClose: () => void }) {
       });
       return;
     }
-    setItems(parseGalleryRows(data));
+    setItems(data);
     setLoad({ kind: 'ready' });
   }, []);
 
@@ -185,7 +177,7 @@ export default function RexGalleryPanel({ onClose }: { onClose: () => void }) {
                       </span>
                       {item.playable && (
                         <span className="ml-auto shrink-0 text-xs font-bold text-orange-300">
-                          {isOpen ? 'Close' : 'Play here'}
+                          {isOpen ? 'Close' : item.kind === 'image' ? 'View here' : 'Play here'}
                         </span>
                       )}
                     </button>
@@ -195,6 +187,13 @@ export default function RexGalleryPanel({ onClose }: { onClose: () => void }) {
                         controls
                         playsInline
                         className="mt-3 w-full rounded-lg border border-slate-700/60 bg-black"
+                      />
+                    )}
+                    {isOpen && item.playable && item.kind === 'image' && (
+                      <img
+                        src={item.pointer}
+                        alt={item.name}
+                        className="mt-3 max-h-[60dvh] w-full rounded-lg border border-slate-700/60 bg-black object-contain"
                       />
                     )}
                     {isOpen && item.playable && item.kind === 'audio' && (
@@ -228,9 +227,9 @@ export default function RexGalleryPanel({ onClose }: { onClose: () => void }) {
 
           {load.kind === 'ready' && items.length > 0 && (
             <p className="mt-4 text-xs text-slate-500">
-              These are the files registered in Rex&rsquo;s bank. Media
-              with a playable link plays right here; everything else
-              shows where it lives in his house.
+              These are the files in Rex&rsquo;s bank, plus the photos
+              Rex&rsquo;s eye saved. Media with a playable link plays right
+              here; everything else shows where it lives in his house.
             </p>
           )}
         </div>
