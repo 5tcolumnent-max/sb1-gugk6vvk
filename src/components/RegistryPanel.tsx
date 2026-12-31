@@ -13,6 +13,7 @@ import {
   Camera,
 } from 'lucide-react';
 import LearningLoopPanel from './LearningLoopPanel';
+import SimulatedBadge from './SimulatedBadge';
 import {
   REGISTRY_CLEARANCES,
   REGISTRY_CLEARANCE_ORDER,
@@ -135,6 +136,7 @@ export default function RegistryPanel({
 
   return (
     <>
+    <SimulatedBadge className="mb-3" needs="The registry is a model in the browser only: entries are not saved, and changes reset on refresh. Real records need a saved registry table plus the fingerprint reader hardware." />
     <div className="bg-slate-800/30 border border-slate-700/40 rounded-xl p-4 md:p-5">
       <div className="flex items-center gap-3 flex-wrap">
         <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-slate-800 border border-slate-700/60">

@@ -3,10 +3,12 @@ import { Shield, Mail, Lock, AlertCircle, CheckCircle, ArrowLeft, KeyRound } fro
 import { useAuth } from '../lib/authContext';
 import GoogleSignInButton from './GoogleSignInButton';
 
-type AuthView = 'login' | 'signup' | 'forgotPassword' | 'resetPassword';
+type AuthView = 'login' | 'forgotPassword' | 'resetPassword';
 
 export function AuthPage() {
-  const { signIn, signUp, resetPassword, updatePassword, isPasswordRecovery, clearPasswordRecovery } = useAuth();
+  const { signIn, resetPassword, updatePassword, isPasswordRecovery, clearPasswordRecovery } = useAuth();
+  // Sign-ups are turned off on the server (Dec 31, 2026), so this page
+  // only signs in. The old Sign Up / Create Account view is gone.
   const [view, setView] = useState<AuthView>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -39,11 +41,7 @@ export function AuthPage() {
     clearMessages();
     setLoading(true);
     try {
-      if (view === 'login') {
-        await signIn(email, password);
-      } else {
-        await signUp(email, password);
-      }
+      await signIn(email, password);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authentication failed');
     } finally {
@@ -158,6 +156,7 @@ export function AuthPage() {
                           onChange={(e) => setEmail(e.target.value)}
                           placeholder="your@email.com"
                           required
+                          autoComplete="username"
                           className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition-all"
                         />
                       </div>
@@ -212,6 +211,7 @@ export function AuthPage() {
                         <input
                           id="new-password"
                           type="password"
+                          autoComplete="new-password"
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder="••••••••"
@@ -232,6 +232,7 @@ export function AuthPage() {
                         <input
                           id="confirm-password"
                           type="password"
+                          autoComplete="new-password"
                           value={confirmPassword}
                           onChange={(e) => setConfirmPassword(e.target.value)}
                           placeholder="••••••••"
@@ -254,14 +255,14 @@ export function AuthPage() {
               </>
             )}
 
-            {(view === 'login' || view === 'signup') && (
+            {view === 'login' && (
               <>
                 <div className="mb-6">
                   <h2 className="text-2xl font-bold text-gray-800 mb-2">
-                    {isLogin ? 'Welcome Back' : 'Create Account'}
+                    Welcome Back
                   </h2>
                   <p className="text-gray-600">
-                    {isLogin ? 'Log in to access the monitoring dashboard' : 'Register to get started'}
+                    Log in to access the monitoring dashboard
                   </p>
                 </div>
 
@@ -294,6 +295,7 @@ export function AuthPage() {
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder="your@email.com"
                         required
+                        autoComplete="username"
                         className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition-all"
                       />
                     </div>
@@ -324,12 +326,10 @@ export function AuthPage() {
                         placeholder="••••••••"
                         required
                         minLength={6}
+                        autoComplete="current-password"
                         className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition-all"
                       />
                     </div>
-                    {!isLogin && (
-                      <p className="text-xs text-gray-500 mt-1">Minimum 6 characters</p>
-                    )}
                   </div>
 
                   <button
@@ -337,23 +337,10 @@ export function AuthPage() {
                     disabled={loading}
                     className="w-full bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white font-semibold py-2 rounded-lg transition-all transform hover:scale-105 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {loading ? 'Loading...' : isLogin ? 'Sign In' : 'Create Account'}
+                    {loading ? 'Loading...' : 'Sign In'}
                   </button>
                 </form>
 
-                
-                <div className="mt-6 pt-6 border-t border-gray-200">
-                  <p className="text-gray-600 text-sm text-center">
-                    {isLogin ? "Don't have an account?" : 'Already have an account?'}
-                    <button
-                      type="button"
-                      onClick={() => switchView(isLogin ? 'signup' : 'login')}
-                      className="text-blue-600 hover:text-blue-700 font-semibold ml-1 transition-colors"
-                    >
-                      {isLogin ? 'Sign Up' : 'Sign In'}
-                    </button>
-                  </p>
-                </div>
               </>
             )}
           </div>

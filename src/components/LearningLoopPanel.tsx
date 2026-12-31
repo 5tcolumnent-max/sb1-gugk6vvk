@@ -1,5 +1,6 @@
 import { BookOpen, GraduationCap } from 'lucide-react';
 import { resolveCrewResourceDisplay } from '../lib/crewResources';
+import SimulatedBadge from './SimulatedBadge';
 import {
   LEARN_PROMPT,
   type LearnRequest,
@@ -38,6 +39,8 @@ export default function LearningLoopPanel({
   const lanes = resolveCrewResourceDisplay(null);
 
   return (
+    <>
+    <SimulatedBadge className="mt-4" needs="The learning loop lives in memory only: nothing is saved, and Rex does not read it when he answers. Real learning needs a saved skills file that Rex's reply engine loads." />
     <div className="bg-slate-800/30 border border-slate-700/40 rounded-xl p-4 md:p-5 mt-4">
       <div className="flex items-center gap-3 flex-wrap">
         <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-slate-800 border border-slate-700/60">
@@ -149,5 +152,6 @@ export default function LearningLoopPanel({
         )}
       </div>
     </div>
+    </>
   );
 }

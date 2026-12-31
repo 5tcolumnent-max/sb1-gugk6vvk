@@ -19,6 +19,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/authContext';
 import { useAudioFeed } from '../hooks/useAudioFeed';
 import AudioLevelMeter from './AudioLevelMeter';
+import SimulatedBadge from './SimulatedBadge';
 
 type FeedStatus = 'idle' | 'loading' | 'active' | 'analyzing' | 'complete' | 'error';
 type AnalysisMode = 'vsr' | 'slr' | 'combined';
@@ -376,6 +377,7 @@ export default function ForensicLayer() {
 
   return (
     <div className="space-y-4 md:space-y-6">
+      <SimulatedBadge needs="The camera and microphone preview is real, but the lip-reading (VSR) and sign-language (SLR) results are picked at random from sample lists. Real results need a speech-reading and sign-language model connected to this panel." />
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 md:gap-4">
         <div className="bg-slate-800/20 border border-slate-700/30 rounded-xl p-4">
           <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-widest mb-3 flex items-center gap-2">

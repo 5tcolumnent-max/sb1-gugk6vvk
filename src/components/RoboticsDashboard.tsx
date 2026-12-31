@@ -27,6 +27,7 @@ import SkinIntegrityPanel from './SkinIntegrityPanel';
 import AskLunaPanel from './AskLunaPanel';
 import WebLookupPanel from './WebLookupPanel';
 import { useAuth } from '../lib/authContext';
+import SimulatedBadge from './SimulatedBadge';
 
 type DroneType = 'aerial' | 'aquatic';
 type DroneStatus = 'standby' | 'active' | 'returning' | 'emergency' | 'offline';
@@ -443,6 +444,7 @@ export default function RoboticsDashboard() {
 
   return (
     <div className="space-y-6">
+      <SimulatedBadge needs="The radar, sonar and unit telemetry on this dashboard are generated in the browser, not read from any robot. Real readings need Prototype One's sensors and controller sending data to the app." />
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bg-slate-800/30 border border-slate-700/40 rounded-xl p-4">
           <p className="text-[10px] text-slate-500 uppercase tracking-wider">Active Units</p>

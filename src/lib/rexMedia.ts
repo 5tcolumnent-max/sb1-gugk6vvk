@@ -53,7 +53,7 @@ export function faceMediaTap(item: GalleryItem | null): FaceMediaTap {
 /** The inset's small-print line, by state. */
 export function faceMediaCaption(item: GalleryItem | null): string {
   if (!item) return "Nothing in Rex's media yet — tap to open his gallery";
-  if (item.playable) return 'Tap to play here';
+  if (item.playable) return item.kind === 'image' ? 'Tap to view here' : 'Tap to play here';
   return 'Tap to open his gallery';
 }
 

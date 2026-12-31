@@ -26,9 +26,9 @@ import { REX_FACE_COLORS } from '../lib/rexFace';
 
 const LUNA_LANES = [
   { name: 'Flip', detail: 'Owner. Reads every lane.', initial: 'F', badge: 'bg-zinc-700 text-white border-zinc-400', icon: null, active: false },
-  { name: 'Luna', detail: 'Keeper of the hub.', initial: 'L', badge: 'bg-blue-900 text-sky-200 border-sky-300/60', icon: 'moon', active: true },
+  { name: 'Luna', detail: 'Keeper of the hub.', initial: 'L', badge: 'bg-blue-900 text-sky-200 border-sky-300/60', icon: 'moon', active: false },
   { name: 'Moon', detail: 'Messenger lane.', initial: 'M', badge: 'bg-slate-200 text-slate-800 border-slate-300', icon: null, active: false },
-  { name: 'Rex', detail: 'App + Prototype One.', initial: 'R', badge: 'bg-orange-700 text-orange-100 border-orange-300/60', icon: null, active: false },
+  { name: 'Rex', detail: 'App + Prototype One.', initial: 'R', badge: 'bg-orange-700 text-orange-100 border-orange-300/60', icon: null, active: true },
   { name: 'Gemini', detail: 'Direct two-way — Gemini answers here.', initial: 'G', badge: 'bg-gradient-to-br from-violet-600 to-blue-500 text-white border-violet-300/60', icon: null, active: false },
   { name: 'Linda', detail: 'Through Flip only.', initial: 'L', badge: 'bg-amber-500 text-amber-950 border-amber-300', icon: 'heart', active: false },
   { name: 'Nori', detail: 'Grok-side — words relayed through Luna.', initial: 'N', badge: 'bg-teal-700 text-teal-100 border-teal-300/60', icon: null, active: false },
@@ -59,6 +59,14 @@ const assetUrl = (path: string) => `${import.meta.env.BASE_URL}${path}`;
 // binaries land at the served root (a full deploy from Flip's
 // side), the primary URL simply starts succeeding and the
 // fallback never fires.
+// Lanes answered by Luna's side of the bridge (Luna, Moon, Linda, and Nori,
+// whose words are relayed through Luna). While Luna's listener is down nobody
+// answers these lanes, so the Hub says so honestly instead of waiting forever.
+// Messages are still saved to bridge_notes, so Luna gets them when she is back.
+const LUNA_SIDE_LANES = ['Luna', 'Moon', 'Linda', 'Nori'];
+const LUNA_SIDE_WAIT_MS = 75_000;
+const LUNA_OFFLINE_NOTICE = "Luna's side is offline. Your message is saved on the bridge.";
+
 const RAW_ASSET_BASE = 'https://raw.githubusercontent.com/5tcolumnent-max/sb1-gugk6vvk/main/public/';
 const assetFallback = (path: string) => (e: { currentTarget: HTMLImageElement }) => {
   const img = e.currentTarget;
@@ -122,7 +130,7 @@ function hubLaneFromTitle(title: string): string {
 function hubRowToMessage(row: HubRow): HubMessage {
   const lane = hubLaneFromTitle(row.title);
   if (row.author === 'flip') return { speaker: 'Flip', text: row.body, to: lane, id: row.id, createdAt: row.created_at };
-  return { speaker: lane, text: row.body, id: row.id };
+  return { speaker: lane, text: row.body, id: row.id, createdAt: row.created_at };
 }
 
 async function fetchHubMessages(): Promise<HubMessage[] | null> {
@@ -443,6 +451,43 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   const geminiWaitRef = useRef(0);
   const [rexCleared, setRexCleared] = useState<Record<string, boolean>>({});
   const [rexNotice, setRexNotice] = useState<{ key: string; text: string } | null>(null);
+  // Luna-side lanes (Dec 31, 2026): each saved line to Luna, Moon, Linda or
+  // Nori starts a 75-second wait. If that lane has not replied by then, the
+  // lane is marked offline and the notice below replaces the waiting line.
+  const [lunaWaits, setLunaWaits] = useState<{ lane: string; since: number; offline: boolean }[]>([]);
+  const noteLunaSideSend = (lane: string) => {
+    if (!LUNA_SIDE_LANES.includes(lane)) return;
+    setLunaWaits((prev) => [...prev.filter((w) => w.lane !== lane), { lane, since: Date.now(), offline: false }]);
+  };
+  useEffect(() => {
+    if (!lunaWaits.some((w) => !w.offline)) return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setLunaWaits((prev) => {
+        let changed = false;
+        const next = prev.map((w) => {
+          if (!w.offline && now - w.since >= LUNA_SIDE_WAIT_MS) { changed = true; return { ...w, offline: true }; }
+          return w;
+        });
+        return changed ? next : prev;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [lunaWaits]);
+  // A reply from that lane (a non-Flip row in the lane) ends its wait.
+  useEffect(() => {
+    if (!lunaWaits.length) return;
+    setLunaWaits((prev) => {
+      const next = prev.filter((w) => !messages.some((m) => {
+        if (m.speaker !== w.lane || !m.createdAt) return false;
+        const t = Date.parse(m.createdAt);
+        return Number.isFinite(t) && t >= w.since - 5000;
+      }));
+      return next.length === prev.length ? prev : next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages]);
+
   const markRexCleared = (key: string) => {
     setRexCleared((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
   };
@@ -667,10 +712,12 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   const quickTalkStartedRef = useRef(false);
   // Who Flip is talking to. Tapping a face (lane row or banner badge) selects
   // that person: their badge lights and they introduce themselves out loud
-  // through the speaker. Default is Luna, so the panel opens as it always has.
+  // through the speaker. Default is Rex (Dec 31, 2026 sweep fix): Rex answers in his own lane,
+  // while Luna's side is down. The "Talk to Luna" quick-talk button still
+  // opens straight on Luna (see the quickTalk effect below).
   // Flip himself is selectable (his badge lights) but no intro is spoken for
   // him — speak() never speaks Flip.
-  const [selected, setSelected] = useState('Luna');
+  const [selected, setSelected] = useState(quickTalk ? 'Luna' : 'Rex');
 
   const selectPerson = (name: string) => {
     if (name === selected) return;
@@ -750,6 +797,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
         }
       }
       pendingRef.current = pendingRef.current.filter((m) => m !== msg);
+      noteLunaSideSend(lane);
       if (lane === 'Rex') void askRex(msg, saved.id, visionPayload);
       const rows = await fetchHubMessages();
       if (rows) setMessages(rows);
@@ -1244,6 +1292,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     awaitingRexReply: Boolean(rexKey && !rexCleared[rexKey]),
   });
   const visibleRexNotice = rexNotice && !rexReplyArrived(messages, rexNotice.key) ? rexNotice.text : null;
+  const selectedLunaWait = lunaWaits.find((w) => w.lane === selected) ?? null;
 
 
   return (
@@ -1317,18 +1366,24 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
 <span className="badge-active absolute h-14 w-14 -translate-x-1/2 -translate-y-1/2 rounded-full" style={{ left: '59%', top: '60%' }} title="Luna is speaking" />
 </div>
 <div className="grid grid-cols-6 gap-2">
-{['Linda', 'Moon', 'Luna', 'Gemini', 'Rex', 'Nori'].map((name) => { const lane = LUNA_LANES.find((l) => l.name === name); if (!lane) return null; return (<div key={lane.name} onClick={() => selectPerson(lane.name)} title={`Tap to talk to ${lane.name}`} className="flex cursor-pointer flex-col items-center gap-1.5"><span className={`relative flex h-12 w-12 items-center justify-center rounded-full border text-base font-bold ${lane.badge} ${lane.name === selected ? 'badge-active' : ''}`} title={`${lane.name} sender badge`}>{lane.initial}{LANE_AVATARS[lane.name] && (<img src={LANE_AVATARS[lane.name].src} alt={`${lane.name} avatar`} onError={assetFallback(LANE_AVATARS[lane.name].path)} style={{ objectPosition: LANE_AVATARS[lane.name].position }} className="absolute inset-0 h-12 w-12 rounded-full object-cover" />)}{lane.icon === 'moon' && <Moon className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-blue-950 p-0.5 text-sky-300" />}{lane.icon === 'heart' && <Heart className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-amber-950 p-0.5 text-amber-300" />}</span><span className="text-xs font-bold text-slate-300">{lane.name}</span></div>); })}
+{['Linda', 'Moon', 'Luna', 'Gemini', 'Rex', 'Nori'].map((name) => { const lane = LUNA_LANES.find((l) => l.name === name); if (!lane) return null; return (<div key={lane.name} onClick={() => selectPerson(lane.name)} title={`Tap to talk to ${lane.name}`} className="flex cursor-pointer flex-col items-center gap-1.5"><span className={`relative flex h-12 w-12 items-center justify-center rounded-full border text-base font-bold ${lane.badge} ${lane.name === selected ? 'badge-active' : ''}`} title={`${lane.name} sender badge`}>{lane.initial}{LANE_AVATARS[lane.name] && (<img src={LANE_AVATARS[lane.name].src} alt={`${lane.name} avatar`} onError={assetFallback(LANE_AVATARS[lane.name].path)} style={{ objectPosition: LANE_AVATARS[lane.name].position }} className="absolute inset-0 h-12 w-12 rounded-full object-cover" />)}{lane.icon === 'moon' && <Moon className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-blue-950 p-0.5 text-sky-300" />}{lane.icon === 'heart' && <Heart className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-amber-950 p-0.5 text-amber-300" />}</span><span className="text-xs font-bold text-slate-300">{lane.name}</span>{LUNA_SIDE_LANES.includes(lane.name) && (<span className="rounded-full border border-slate-600 bg-slate-800 px-1.5 text-[9px] font-bold uppercase tracking-wide text-slate-400" title={lane.name + " is answered by Luna's side of the bridge"}>offline</span>)}</div>); })}
 </div>
 <div className="border-t border-slate-800 pt-4">
 <h3 className="text-base font-bold text-white mb-3">Conversation</h3>
 {renderConversation('lg')}
-        {(geminiWaiting || geminiNotice || hubSendError || visibleRexNotice || visionNotice) && (
+        {(geminiWaiting || geminiNotice || hubSendError || visibleRexNotice || visionNotice || selectedLunaWait) && (
           <div className="mt-3 space-y-1" role="status" aria-live="polite">
             {geminiWaiting && <p className="text-xs text-violet-200">Gemini is thinking…</p>}
             {!geminiWaiting && geminiNotice && <p className="text-xs text-amber-200">{geminiNotice}</p>}
             {hubSendError && <p className="text-xs text-red-300">{hubSendError}</p>}
             {visibleRexNotice && <p className="text-xs text-amber-200">{visibleRexNotice}</p>}
             {visionNotice && <p className="text-xs text-orange-200">{visionNotice}</p>}
+  {selectedLunaWait && !selectedLunaWait.offline && (
+    <p className="flex items-center gap-1.5 text-xs text-slate-300"><span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-slate-500 border-t-sky-300" />Waiting for {selectedLunaWait.lane} — saved on the bridge.</p>
+  )}
+  {selectedLunaWait && selectedLunaWait.offline && (
+    <p className="text-xs text-amber-200">{LUNA_OFFLINE_NOTICE} {selectedLunaWait.lane} will see it when Luna's side is back.</p>
+  )}
           </div>
         )}
 <p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked, through the bridge to Luna — and her replies land back here on their own, spoken out loud when Listen is on.</p>
@@ -1350,6 +1405,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
                 </span>
                 <span className="w-16 shrink-0 text-sm font-bold text-sky-300">{lane.name}</span>
                 <span className="text-sm text-slate-300">{lane.detail}</span>
+                {LUNA_SIDE_LANES.includes(lane.name) && (<span className="ml-auto shrink-0 rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-400" title={lane.name + " is answered by Luna's side of the bridge"}>offline</span>)}
               </li>
             ))}
           </ul>
@@ -1358,13 +1414,19 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
 <p className="mb-3 text-xs text-slate-400">Talking to: <span className="font-bold text-sky-300">{selected}</span> — tap a face to switch.</p>
 {selected === 'Nori' && (<p className="mb-3 text-xs text-teal-200/80">Nori has no direct pipe into the Hub. Your words to her travel through Luna, and her replies arrive relayed through Luna — labeled as hers, in her lane.</p>)}
 {renderConversation('sm')}
-{(geminiWaiting || geminiNotice || hubSendError || visibleRexNotice || visionNotice) && (
+{(geminiWaiting || geminiNotice || hubSendError || visibleRexNotice || visionNotice || selectedLunaWait) && (
 <div className="mt-3 space-y-1" role="status" aria-live="polite">
   {geminiWaiting && <p className="text-xs text-violet-200">Gemini is thinking…</p>}
   {!geminiWaiting && geminiNotice && <p className="text-xs text-amber-200">{geminiNotice}</p>}
   {hubSendError && <p className="text-xs text-red-300">{hubSendError}</p>}
   {visibleRexNotice && <p className="text-xs text-amber-200">{visibleRexNotice}</p>}
   {visionNotice && <p className="text-xs text-orange-200">{visionNotice}</p>}
+  {selectedLunaWait && !selectedLunaWait.offline && (
+    <p className="flex items-center gap-1.5 text-xs text-slate-300"><span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-slate-500 border-t-sky-300" />Waiting for {selectedLunaWait.lane} — saved on the bridge.</p>
+  )}
+  {selectedLunaWait && selectedLunaWait.offline && (
+    <p className="text-xs text-amber-200">{LUNA_OFFLINE_NOTICE} {selectedLunaWait.lane} will see it when Luna's side is back.</p>
+  )}
 </div>
 )}
 <p className="mt-3 text-xs text-slate-500">Tap a face up top to choose who you&apos;re talking to — they&apos;ll say their name out loud, like &apos;Hi, this is Luna.&apos; Your words go to whoever you picked, through the bridge to Luna — and her replies land back here on their own, spoken out loud when Listen is on.</p>
@@ -1453,11 +1515,17 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
               emblem, so typing face-to-face with Rex never covers
               any of them. */}
           <div className="flex flex-none flex-col gap-2 border-t border-slate-800 px-4 py-3">
-            {(visionNotice || visibleRexNotice || hubSendError) && (
+            {(visionNotice || visibleRexNotice || hubSendError || selectedLunaWait) && (
               <div className="space-y-0.5 text-center" role="status" aria-live="polite">
                 {visionNotice && <p className="text-xs text-orange-200">{visionNotice}</p>}
                 {visibleRexNotice && <p className="text-xs text-amber-200">{visibleRexNotice}</p>}
                 {hubSendError && <p className="text-xs text-red-300">{hubSendError}</p>}
+  {selectedLunaWait && !selectedLunaWait.offline && (
+    <p className="flex items-center gap-1.5 text-xs text-slate-300"><span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-slate-500 border-t-sky-300" />Waiting for {selectedLunaWait.lane} — saved on the bridge.</p>
+  )}
+  {selectedLunaWait && selectedLunaWait.offline && (
+    <p className="text-xs text-amber-200">{LUNA_OFFLINE_NOTICE} {selectedLunaWait.lane} will see it when Luna's side is back.</p>
+  )}
               </div>
             )}
             <div className="flex flex-wrap items-center gap-2">
