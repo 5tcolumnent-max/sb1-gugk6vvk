@@ -528,7 +528,7 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
     const words = keywords(message.body ?? '');
     const bankNotes: string[] = [];
     const knowledge: string[] = [];
-    type FileRow = { file_name: string; description: string; file_kind: string; workspace_path: string; created_at: string };
+    type FileRow = { file_name: string; description: string; file_kind: string; workspace_path: string; created_at: string; content?: string | null };
     let files: FileRow[] = [];
 
     const loadBank = (async () => {
@@ -574,10 +574,17 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
     const loadFiles = (async () => {
       try {
         const url = new URL(supabaseUrl + '/rest/v1/bridge_files');
-        url.searchParams.set('select', 'file_name,description,file_kind,workspace_path,created_at');
-        url.searchParams.set('order', 'created_at.desc');
-        url.searchParams.set('limit', '60');
-        const res = await fetch(url.toString(), { headers: dbHeaders, signal: AbortSignal.timeout(3_000) });
+        const load = async (select: string) => {
+          const u = new URL(url.toString());
+          u.searchParams.set('select', select);
+          u.searchParams.set('order', 'created_at.desc');
+          u.searchParams.set('limit', '60');
+          return await fetch(u.toString(), { headers: dbHeaders, signal: AbortSignal.timeout(3_000) });
+        };
+        // content holds a document's full text (Dec 31, 2026). If that column
+        // is not there yet, fall back to the older columns.
+        let res = await load('file_name,description,file_kind,workspace_path,created_at,content');
+        if (!res.ok) res = await load('file_name,description,file_kind,workspace_path,created_at');
         if (!res.ok) return;
         files = (await res.json()) as FileRow[];
       } catch { /* optional */ }
@@ -598,21 +605,48 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
     const sections: string[] = [];
     if (web) sections.push(clip(web, PAGE_CONTEXT_CHARS + WEB_CONTEXT_CHARS));
 
+    let fileTexts = '';
     if (files.length) {
-      const names = files.map((f) => f.file_name + ' (' + f.file_kind + ')');
+      const names = files.map((f) => f.file_name + ' (' + f.file_kind + (typeof f.content === 'string' && f.content.trim() ? ', text saved' : '') + ')');
       sections.push(clip('Files on the bridge (' + files.length + '): ' + names.join('; '), 2_500));
+      const hasText = (f: FileRow) => typeof f.content === 'string' && f.content.trim().length > 0;
       const ranked = files
-        .map((f, i) => ({ f, i, score: relevance([f.file_name, f.description, f.file_kind].join(' '), words) }))
+        .map((f, i) => {
+          const meta = relevance([f.file_name, f.description, f.file_kind].join(' '), words);
+          const body = hasText(f) ? relevance(String(f.content).slice(0, 50_000), words) : 0;
+          return { f, i, score: meta * 2 + body };
+        })
         .sort((x, y) => y.score - x.score || x.i - y.i);
       const picked = ranked.filter((x) => x.score > 0).slice(0, 6);
       const chosen = picked.length ? picked : ranked.slice(0, 4);
       const details = chosen.map(({ f }) => {
         const desc = compact(f.description || '');
         return '- ' + f.file_name + ' [' + f.file_kind + ']: ' + (desc || 'no description') +
-          (f.file_kind === 'document' ? ' (the registry stores this description; the document text itself is not stored on the bridge)' : '');
+          (hasText(f)
+            ? ' (full text saved)'
+            : f.file_kind === 'document'
+              ? ' (only this description is stored on the bridge; the document text was not saved)'
+              : '');
       });
-      sections.push(clip('File details:\n' + details.join('\n'), 4_000));
+      sections.push(clip('File details:\n' + details.join('\n'), 2_500));
+
+      // Full text of the most relevant documents, keyword match first and
+      // then recency, within a share of the 16,000-character context.
+      const withText = ranked.filter((x) => hasText(x.f));
+      const textPicks = (withText.some((x) => x.score > 0) ? withText.filter((x) => x.score > 0) : withText).slice(0, 3);
+      if (textPicks.length) {
+        const budget = 7_000;
+        const share = Math.floor(budget / textPicks.length);
+        const blocks = textPicks.map(({ f }) => {
+          const text = String(f.content).replace(/\r\n?/g, '\n').trim();
+          const cut = text.length > share - 120;
+          return '--- ' + f.file_name + (cut ? ' (first part; the document continues)' : '') + ' ---\n' +
+            clip(text, Math.max(200, share - 120));
+        });
+        fileTexts = clip('Full text of bridge documents:\n' + blocks.join('\n\n'), budget);
+      }
     }
+    if (fileTexts) sections.push(fileTexts);
 
     if (bankNotes.length) sections.push(clip('Bank notes dropped by Flip, newest first:\n' + bankNotes.join('\n'), 3_000));
     if (knowledge.length) sections.push(clip('Rex knowledge bank:\n' + knowledge.join('\n'), 3_500));
