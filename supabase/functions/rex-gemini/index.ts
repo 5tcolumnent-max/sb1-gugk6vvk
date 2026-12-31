@@ -1822,8 +1822,58 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
     await callRexEngine(recognizePrompt, clip(ctxLines.join('\n'), REX_CONTEXT_CHARS), images);
     visionResult = { mode: 'recognize', compared: images.length - 1, totalMemories: memories.length };
   } else if (isRex) {
+    // Live ESP32-S3-CAM eyes: when Flip asks what Rex sees right now, fetch
+    // the latest frame from the private rex-eyes bucket (service role) and
+    // pass it to rex-engine's existing multimodal vision path.
+    const LIVE_EYES_QUERY_RE =
+      /\b(what\s+(do\s+you|can\s+you|are\s+you)\s+(see|seeing|looking\s+at)|describe\s+what\s+you\s+see|look\s+(through|with)\s+your\s+eyes?|tell\s+me\s+what\s+you\s+see|what'?s\s+in\s+front\s+of\s+you|can\s+you\s+see\s+(me|this|anything|what))\b/i;
+    let liveEyeImages: { mimeType: string; data: string }[] | undefined;
+    let effectiveContext = rexContext;
+    if (userId === FLIP_USER_ID && LIVE_EYES_QUERY_RE.test(message.body ?? '')) {
+      try {
+        const stRes = await fetch(
+          `${supabaseUrl}/rest/v1/rex_eyes_state?device_id=eq.rex-eyes-1&select=latest_path,updated_at,camera_sensor`,
+          { headers: dbHeaders, signal: AbortSignal.timeout(2_500) },
+        );
+        const stRows = stRes.ok
+          ? ((await stRes.json()) as { latest_path?: string; updated_at?: string; camera_sensor?: string | null }[])
+          : [];
+        const row = stRows[0];
+        const updatedMs = row?.updated_at ? Date.parse(row.updated_at) : NaN;
+        const ageS = Number.isFinite(updatedMs)
+          ? Math.max(0, Math.round((Date.now() - updatedMs) / 1000))
+          : null;
+        if (row && ageS !== null && ageS <= 300) {
+          const imgRes = await fetch(
+            `${supabaseUrl}/storage/v1/object/rex-eyes/${row.latest_path || 'latest.jpg'}`,
+            { headers: storageHeaders, signal: AbortSignal.timeout(3_500) },
+          );
+          if (imgRes.ok) {
+            const bytes = new Uint8Array(await imgRes.arrayBuffer());
+            if (bytes.length >= 16 && bytes.length <= 262_144 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+              liveEyeImages = [{ mimeType: 'image/jpeg', data: bytesToBase64(bytes) }];
+              const sensorTag = row.camera_sensor ? `, ${row.camera_sensor}` : '';
+              const eyeNote =
+                `[Rex live ESP32-S3-CAM eye${sensorTag}: attached Image 1 was captured ${ageS}s ago. Look at Image 1 and honestly describe what you see. If it is dark, blurry, or unclear, say so plainly.]`;
+              effectiveContext = clip(eyeNote + '\n\n' + rexContext, REX_CONTEXT_CHARS);
+            }
+          }
+        }
+        if (!liveEyeImages) {
+          const seenNote =
+            ageS === null
+              ? 'no frame has been uploaded yet'
+              : `last frame was ${ageS}s ago (offline)`;
+          const eyeNote =
+            `[Rex live ESP32-S3-CAM eye is currently offline (${seenNote}). Tell Flip plainly that your camera eye is offline right now and do not guess what is in front of you.]`;
+          effectiveContext = clip(eyeNote + '\n\n' + rexContext, REX_CONTEXT_CHARS);
+        }
+      } catch {
+        // Non-fatal: fall back to normal text reply if eye lookup fails.
+      }
+    }
     // Forward the verified signed-in user's JWT to the rex-engine gateway.
-    await callRexEngine((message.body ?? '').trim().slice(0, 2000), rexContext);
+    await callRexEngine((message.body ?? '').trim().slice(0, 2000), effectiveContext, liveEyeImages);
     if (failure) console.error('rex answer failed', failure);
     // Preserve successful web results if the answer models fail.
     if (failure && (retrievedWeb.startsWith('Web search results retrieved ') || retrievedWeb.startsWith('Page text from '))) {
