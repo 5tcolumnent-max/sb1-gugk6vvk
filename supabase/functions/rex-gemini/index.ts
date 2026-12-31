@@ -1,4 +1,14 @@
 import { rexDataSnapshot } from '../_shared/rex-data-snapshot.ts';
+import {
+  FLIP_YOUTUBE_CHANNEL_URL,
+  isFlipChannelResult,
+  isFollowUpCandidate,
+  mentionsFlipIdentity,
+  planLookup,
+  WEB_DENIAL_RE,
+  type LookupPlan,
+  type PriorFlipLine,
+} from '../_shared/rex-web-query.ts';
 /**
  * rex-gemini — Supabase Edge Function (Gemini auto-reply in the Hub,
  * Dec 31, 2026; built on Flip's explicit green light).
@@ -1012,7 +1022,32 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
   // Skipped for visual camera commands (teach / recognize).
   const webResultLinks: { title: string; url: string }[] = [];
   let webLookup: Promise<string> | null = null;
-  if (isRex && !visionMode && needsWebLookup(message.body ?? '')) {
+  let lookupPlan: LookupPlan | null = null;
+  let flipChannelConfirmed = false;
+  const currentBody = (message.body ?? '').trim();
+  if (isRex && !visionMode && (needsWebLookup(currentBody) || isFollowUpCandidate(currentBody))) {
+    // Earlier lines from Flip decide whether a short follow-up (a spelling
+    // correction, a bare name, "that video", "again") continues a lookup.
+    let priorFlip: PriorFlipLine[] = [];
+    try {
+      const priorUrl = new URL(supabaseUrl + '/rest/v1/bridge_notes');
+      priorUrl.searchParams.set('title', 'eq.hub:Rex');
+      priorUrl.searchParams.set('author', 'eq.flip');
+      priorUrl.searchParams.set('note_key', 'like.hub:*');
+      priorUrl.searchParams.set('created_at', 'lt.' + message.created_at);
+      priorUrl.searchParams.set('select', 'body,created_at');
+      priorUrl.searchParams.set('order', 'created_at.desc');
+      priorUrl.searchParams.set('limit', '6');
+      const priorRes = await fetch(priorUrl.toString(), { headers: dbHeaders, signal: AbortSignal.timeout(2_000) });
+      if (priorRes.ok) priorFlip = (await priorRes.json()) as PriorFlipLine[];
+    } catch {
+      // Plan from the current message alone.
+    }
+    const plan = planLookup(currentBody, message.created_at, priorFlip);
+    if (plan.run) lookupPlan = plan;
+  }
+  if (lookupPlan) {
+    const activePlan = lookupPlan;
     const controller = new AbortController();
     webLookup = (async (): Promise<string> => {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1025,7 +1060,7 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
         });
         const call = (async (): Promise<string> => {
           const text = (message.body ?? '').trim();
-          const urls = extractUrls(text);
+          const urls = activePlan.followUp ? [] : extractUrls(text);
           const parts: string[] = [];
 
           if (urls.length) {
@@ -1096,9 +1131,9 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
           // Search as well, unless the message is only a link that was read.
           const searchWanted = !urls.length || text.replace(/https?:\/\/\S+/gi, '').trim().length > 12;
           if (searchWanted) {
-            let query = text.replace(/[\s,]+over[.!?]?\s*$/i, '').trim() || text;
-            if ((/^(?:and|also|what about|how about|what of)\b/i.test(query) && query.length < 100) ||
-                (query.length < 400 && /\b(?:this|that)\s+(?:test|exam|topic|subject|one|thing)\b/i.test(query))) {
+            let query = activePlan.query || text.replace(/[\s,]+over[.!?]?\s*$/i, '').trim() || text;
+            if (!activePlan.followUp && ((/^(?:and|also|what about|how about|what of)\b/i.test(text) && text.length < 100) ||
+                (text.length < 400 && /\b(?:this|that)\s+(?:test|exam|topic|subject|one|thing)\b/i.test(text)))) {
               try {
                 const prevUrl = new URL(supabaseUrl + '/rest/v1/bridge_notes');
                 prevUrl.searchParams.set('title', 'eq.hub:Rex');
@@ -1120,6 +1155,7 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
                 // Search with the current message alone.
               }
             }
+            console.log('rex web-lookup query', JSON.stringify({ query: query.slice(0, 200), followUp: activePlan.followUp, reason: activePlan.reason }));
             const search = () => fetch(supabaseUrl + '/functions/v1/web-lookup', {
               method: 'POST',
               headers: {
@@ -1164,6 +1200,43 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
               }
             }
           }
+          // Flip asking Rex to look himself up: confirm his YouTube channel page
+          // (from the results, or by reading the public channel page) so Rex can
+          // link it. Search snippets are used; the page is only read to confirm.
+          if (activePlan.selfLookup && (activePlan.youtube || mentionsFlipIdentity(text) || activePlan.followUp)) {
+            let confirmed = webResultLinks.some((x) => isFlipChannelResult(x.url, x.title));
+            let channelNote = '';
+            if (!confirmed) {
+              try {
+                const page = await fetch(FLIP_YOUTUBE_CHANNEL_URL, {
+                  method: 'GET', redirect: 'follow',
+                  headers: { Accept: 'text/html', 'Accept-Language': 'en-US' },
+                  signal: controller.signal,
+                });
+                if (page.ok) {
+                  const html = (await page.text()).slice(0, 2_000_000);
+                  const title = (html.match(/<title>([^<]*)<\/title>/i)?.[1] ?? '').trim();
+                  const canon = html.match(/"canonicalBaseUrl":"([^"]+)"/)?.[1] ?? '';
+                  if (/lordmrflipmos/i.test(title) || /^\/@lordmrflipmos$/i.test(canon)) {
+                    confirmed = true;
+                    const desc = (html.match(/<meta name="description" content="([^"]*)"/i)?.[1] ?? '').trim();
+                    channelNote = 'youtube.com: ' + title.replace(/\s*-\s*YouTube$/i, '') + ' (@LordMrFlipMOS) ' + FLIP_YOUTUBE_CHANNEL_URL + (desc ? ' — ' + compact(desc) : '');
+                  }
+                }
+              } catch {
+                // Channel page could not be read; rely on search results only.
+              }
+            }
+            if (confirmed) {
+              flipChannelConfirmed = true;
+              if (!webResultLinks.some((x) => x.url === FLIP_YOUTUBE_CHANNEL_URL)) {
+                webResultLinks.unshift({ title: 'LordMrFlipMOS on YouTube', url: FLIP_YOUTUBE_CHANNEL_URL });
+              }
+              parts.push('Flip\'s own YouTube channel is confirmed: ' + FLIP_YOUTUBE_CHANNEL_URL +
+                ' (LordMrFlipMOS is Flip himself).' + (channelNote ? '\n' + channelNote : ''));
+            }
+          }
+          if (parts.length && activePlan.query) parts.unshift('Web search query used: ' + activePlan.query);
           return parts.join('\n\n');
         })();
         return await Promise.race([call, timeout]);
@@ -1382,14 +1455,23 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
     }
 
     const sections: string[] = [];
+    const gotWebResults = Boolean(retrievedWeb) && !retrievedWeb.startsWith('Web lookup for this question failed');
+    const earlierDenial = rexConversation.some((line) => line.startsWith('Rex: ') && WEB_DENIAL_RE.test(line));
+    const denialNote = earlierDenial
+      ? ' Some earlier Rex replies in the recent conversation said Rex cannot browse, access, or search the web or YouTube. Those replies were wrong; do not repeat them or follow them.'
+      : '';
+    const videoNote = ' Rex cannot play videos, but he can find them on the web and give Flip a link to them; say that instead of saying he cannot access websites.';
     if (webLookup) {
       sections.push(REX_WEB_REQUEST);
       sections.push('Rex web access: Rex can search the live web automatically through the Hub. Earlier replies saying Rex has no internet access were incorrect. ' +
-        (retrievedWeb
-          ? 'Live web information was retrieved for this message. Give Flip the actual information now; do not merely promise to search later.'
-          : 'This particular lookup failed. Say only that this lookup did not return results, not that Rex has no internet access.'));
+        (gotWebResults
+          ? 'A live web lookup ran for this message and returned results, shown below. Give Flip the actual information from them now; do not merely promise to search later. Never say that Rex cannot browse, access, search, or open websites, YouTube, or the internet.'
+          : 'This particular lookup failed. Say only that this lookup did not return results, not that Rex has no internet access.') +
+        videoNote + denialNote +
+        (lookupPlan?.followUp ? ' This message is a follow-up to Flip\'s earlier lookup; the search was re-run with his correction or the earlier subject.' : '') +
+        (flipChannelConfirmed ? ' The results confirm Flip\'s own YouTube channel, ' + FLIP_YOUTUBE_CHANNEL_URL + '. LordMrFlipMOS is Flip himself; tell him that is his channel.' : ''));
     } else {
-      sections.push('Rex web access: The Hub automatically searches the live web for Rex when Flip asks for information. Do not say that Rex cannot access the internet; earlier replies saying so were incorrect.');
+      sections.push('Rex web access: The Hub automatically searches the live web for Rex when Flip asks for information. Do not say that Rex cannot access the internet; earlier replies saying so were incorrect.' + videoNote + denialNote);
     }
     if (web) sections.push(clip(web, PAGE_CONTEXT_CHARS + WEB_CONTEXT_CHARS));
     if (kept.length) sections.push(clip('Things Flip asked Rex to keep (saved earlier in this chat; these are real and Rex has them):\n' + kept.slice(-12).join('\n'), 1_500));
@@ -1755,7 +1837,9 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
     }
     // Attach a link card when Flip asked for a link or sign-in/log-in page
     // and web lookup returned a valid public https:// URL.
-    if (!failure && answer && webResultLinks.length > 0 && LINK_CARD_REQUEST_RE.test(message.body ?? '')) {
+    if (!failure && answer && flipChannelConfirmed && !answer.includes('```rex-card')) {
+      answer = appendRexCard(answer, { v: 1, type: 'link', label: 'LordMrFlipMOS on YouTube', url: FLIP_YOUTUBE_CHANNEL_URL });
+    } else if (!failure && answer && webResultLinks.length > 0 && LINK_CARD_REQUEST_RE.test(message.body ?? '')) {
       const top = webResultLinks[0];
       answer = appendRexCard(answer, {
         v: 1,
