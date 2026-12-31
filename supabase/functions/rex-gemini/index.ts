@@ -52,6 +52,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 const DEFAULT_MODEL = 'gemini-3.8-flash';
 const GEMINI_TIMEOUT_MS = 20_000;
+const FLIP_USER_ID = '94bf1d74-5259-4080-b764-524b28a53f10';
 const CONTEXT_ROWS = 12;
 const MAX_MESSAGE_CHARS = 8_000;
 const ERROR_REPLY = "Gemini couldn't answer right now. Try again.";
@@ -770,7 +771,41 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
       } catch { /* optional */ }
     })();
 
-    await Promise.all([loadBank, loadKnowledge, loadFiles]);
+    // Dec 31, 2026 memory fix (approved by Flip 1:01 PM ET): older lines Flip
+    // asked Rex to keep (for example his address) fall out of the 12-row recent
+    // window, so load them separately. Flip's own signed-in session only.
+    const kept: string[] = [];
+    const loadKept = (async () => {
+      if (userId !== FLIP_USER_ID) return;
+      try {
+        const url = new URL(supabaseUrl + '/rest/v1/bridge_notes');
+        url.searchParams.set('title', 'eq.' + laneTitle);
+        url.searchParams.set('note_key', 'like.hub:*');
+        url.searchParams.set('author', 'eq.flip');
+        url.searchParams.set('created_at', 'lt.' + message.created_at);
+        url.searchParams.set('select', 'body,created_at');
+        url.searchParams.set('order', 'created_at.desc');
+        url.searchParams.set('limit', '400');
+        const res = await fetch(url.toString(), { headers: dbHeaders, signal: AbortSignal.timeout(3_000) });
+        if (!res.ok) return;
+        const rows = ((await res.json()) as { body: string; created_at: string }[]).reverse();
+        const keepAsk = /\b(remember|keep (it|this|that)|keep .{0,40}in there|save (it|this|that)|on file|don'?t forget|so you know)\b/i;
+        const picked = new Set<number>();
+        rows.forEach((r, i) => {
+          if (typeof r.body !== 'string' || !keepAsk.test(r.body)) return;
+          picked.add(i);
+          if (i > 0) picked.add(i - 1);
+        });
+        for (const i of [...picked].sort((a, b) => a - b)) {
+          const r = rows[i];
+          if (typeof r.body === 'string' && r.body.trim()) {
+            kept.push('Flip (' + r.created_at.slice(0, 16).replace('T', ' ') + ' UTC): ' + compact(r.body).slice(0, 400));
+          }
+        }
+      } catch { /* optional */ }
+    })();
+
+    await Promise.all([loadBank, loadKnowledge, loadFiles, loadKept]);
 
     const conversation = contents
       .map((turn) => (turn.role === 'user' ? 'Flip: ' : 'Rex: ') + compact(turn.parts[0].text))
@@ -799,6 +834,7 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
       sections.push('Rex web access: The Hub automatically searches the live web for Rex when Flip asks for information. Do not say that Rex cannot access the internet; earlier replies saying so were incorrect.');
     }
     if (web) sections.push(clip(web, PAGE_CONTEXT_CHARS + WEB_CONTEXT_CHARS));
+    if (kept.length) sections.push(clip('Things Flip asked Rex to keep (saved earlier in this chat; these are real and Rex has them):\n' + kept.slice(-12).join('\n'), 1_500));
 
     let fileTexts = '';
     if (files.length) {
