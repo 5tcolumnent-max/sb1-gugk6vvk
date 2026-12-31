@@ -805,7 +805,46 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
       } catch { /* optional */ }
     })();
 
-    await Promise.all([loadBank, loadKnowledge, loadFiles, loadKept]);
+    // Full-history recall (approved by Flip on the call, 1:08 PM ET Dec 31):
+    // search every earlier Rex-lane line back to the first conversation and
+    // add the best matches (each with the reply after it). Asking about the
+    // "first" conversation also adds the opening lines. Flip's session only.
+    const history: string[] = [];
+    const loadHistory = (async () => {
+      if (userId !== FLIP_USER_ID) return;
+      try {
+        const url = new URL(supabaseUrl + '/rest/v1/bridge_notes');
+        url.searchParams.set('title', 'eq.' + laneTitle);
+        url.searchParams.set('note_key', 'like.hub:*');
+        url.searchParams.set('created_at', 'lt.' + message.created_at);
+        url.searchParams.set('select', 'author,body,created_at');
+        url.searchParams.set('order', 'created_at.asc');
+        url.searchParams.set('limit', '5000');
+        const res = await fetch(url.toString(), { headers: dbHeaders, signal: AbortSignal.timeout(4_000) });
+        if (!res.ok) return;
+        const rows = ((await res.json()) as { author: string; body: string; created_at: string }[])
+          .filter((r) => typeof r.body === 'string' && r.body.trim() && r.body !== errorReply);
+        // Skip the newest rows; they are already in the recent conversation.
+        const older = rows.slice(0, Math.max(0, rows.length - CONTEXT_ROWS));
+        if (!older.length) return;
+        const line = (r: { author: string; body: string; created_at: string }) =>
+          (r.author === 'flip' ? 'Flip' : 'Rex') + ' (' + r.created_at.slice(0, 16).replace('T', ' ') + ' UTC): ' + compact(r.body).slice(0, 300);
+        const picked = new Set<number>();
+        if (/\b(first|beginning|start(ed)?|earliest|very first)\b/i.test(message.body ?? '')) {
+          for (let i = 0; i < Math.min(6, older.length); i++) picked.add(i);
+        }
+        const need = Math.min(2, Math.max(1, words.length));
+        older
+          .map((r, i) => ({ i, score: relevance(r.body, words) }))
+          .filter((x) => x.score >= need)
+          .sort((a, b) => b.score - a.score || b.i - a.i)
+          .slice(0, 6)
+          .forEach(({ i }) => { picked.add(i); if (i + 1 < older.length) picked.add(i + 1); });
+        for (const i of [...picked].sort((a, b) => a - b)) history.push(line(older[i]));
+      } catch { /* optional */ }
+    })();
+
+    await Promise.all([loadBank, loadKnowledge, loadFiles, loadKept, loadHistory]);
 
     const conversation = contents
       .map((turn) => (turn.role === 'user' ? 'Flip: ' : 'Rex: ') + compact(turn.parts[0].text))
@@ -835,6 +874,9 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
     }
     if (web) sections.push(clip(web, PAGE_CONTEXT_CHARS + WEB_CONTEXT_CHARS));
     if (kept.length) sections.push(clip('Things Flip asked Rex to keep (saved earlier in this chat; these are real and Rex has them):\n' + kept.slice(-12).join('\n'), 1_500));
+    if (history.length) sections.push(clip('Earlier Rex conversations with Flip (searched from the very first one; dates in UTC, oldest first):\n' + history.join('\n'), 2_000));
+    const memoryAt = sections.length;
+    const beforeConversation = sections.length;
 
     let fileTexts = '';
     if (files.length) {
@@ -903,6 +945,12 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
       }
     }
 
+    // Keep the recent conversation ahead of files and notes so the 16,000-
+    // character clip never cuts it off (Dec 31 memory fix).
+    if (sections.length > beforeConversation && /^Recent Rex conversation/.test(sections[sections.length - 1])) {
+      const convo = sections.pop() as string;
+      sections.splice(memoryAt, 0, convo);
+    }
     rexContext = clip(sections.join('\n\n'), REX_CONTEXT_CHARS);
   }
 
