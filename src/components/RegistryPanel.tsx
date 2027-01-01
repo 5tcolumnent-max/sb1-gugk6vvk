@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { supabase } from '../lib/supabase';
 import {
   Fingerprint,
   Shield,
@@ -117,7 +118,93 @@ export default function RegistryPanel({
 }: {
   entries?: readonly RegistryEntry[] | null;
 }) {
-  const list: readonly RegistryEntry[] = entries ?? [];
+  const [savedEntries, setSavedEntries] = useState<RegistryEntry[]>([]);
+  const [regLoading, setRegLoading] = useState(true);
+  const [regError, setRegError] = useState<string | null>(null);
+  const [newName, setNewName] = useState('');
+  const [newGroup, setNewGroup] = useState<RegistryGroupId>('hired');
+  const [newBadge, setNewBadge] = useState('');
+  const [newVehicle, setNewVehicle] = useState('');
+  const [newHrNote, setNewHrNote] = useState('');
+  const [savingEntry, setSavingEntry] = useState(false);
+
+  const loadSavedEntries = useCallback(async () => {
+    setRegLoading(true);
+    setRegError(null);
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { data, error } = await (supabase as any)
+        .from('rex_registry_entries')
+        .select('id, full_name, badge_number, group_id, status, payload, created_at')
+        .order('created_at', { ascending: false });
+      if (error) {
+        setRegError(error.message);
+      } else if (Array.isArray(data)) {
+        const mapped = data.map((row: { id: string; full_name: string; badge_number: string | null; group_id: string; status: string; payload: Record<string, unknown> }) => ({
+          ...(row.payload ?? {}),
+          id: row.id,
+          fullName: row.full_name,
+          badgeNumber: row.badge_number ?? undefined,
+          group: row.group_id,
+          status: row.status,
+        })) as RegistryEntry[];
+        setSavedEntries(mapped);
+      }
+    } catch (err) {
+      setRegError(err instanceof Error ? err.message : 'Failed to load registry');
+    } finally {
+      setRegLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadSavedEntries();
+  }, [loadSavedEntries]);
+
+  const handleSaveEntry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const fullName = newName.trim();
+    if (!fullName) return;
+    setSavingEntry(true);
+    setRegError(null);
+    try {
+      const id = `reg-${Date.now()}`;
+      const payload = {
+        id,
+        fullName,
+        badgeNumber: newBadge.trim() || undefined,
+        group: newGroup === 'all' ? 'hired' : newGroup,
+        status: 'active',
+        vehicles: newVehicle.trim()
+          ? [{ id: `veh-${Date.now()}`, kind: 'car', description: newVehicle.trim() }]
+          : [],
+        hrNote: newHrNote.trim() || undefined,
+        changeLog: [{ at: new Date().toISOString(), summary: newHrNote.trim() || 'Entry saved to Supabase' }],
+      };
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { error } = await (supabase as any).from('rex_registry_entries').upsert({
+        id,
+        full_name: fullName,
+        badge_number: newBadge.trim() || null,
+        group_id: newGroup === 'all' ? 'hired' : newGroup,
+        status: 'active',
+        payload,
+      });
+      if (error) {
+        setRegError(error.message);
+      } else {
+        setNewName('');
+        setNewBadge('');
+        setNewVehicle('');
+        setNewHrNote('');
+        await loadSavedEntries();
+      }
+    } finally {
+      setSavingEntry(false);
+    }
+  };
+
+  const list: readonly RegistryEntry[] = [...(entries ?? []), ...savedEntries];
   const issues = validateRegistryCollection(list);
   const [group, setGroup] = useState<RegistryGroupId>('all');
   const visibleEntries = entriesInGroup(list, group);
@@ -136,7 +223,7 @@ export default function RegistryPanel({
 
   return (
     <>
-    <SimulatedBadge className="mb-3" needs="The registry is a model in the browser only: entries are not saved, and changes reset on refresh. Real records need a saved registry table plus the fingerprint reader hardware." />
+    <SimulatedBadge className="mb-3" needs="Registry & HR records now persist in Supabase (owner-only table rex_registry_entries) and survive refresh. Physical fingerprint chip read/write still awaits R307 reader hardware." />
     <div className="bg-slate-800/30 border border-slate-700/40 rounded-xl p-4 md:p-5">
       <div className="flex items-center gap-3 flex-wrap">
         <div className="flex items-center justify-center w-9 h-9 rounded-xl bg-slate-800 border border-slate-700/60">
@@ -159,8 +246,49 @@ export default function RegistryPanel({
         </span>
       </div>
 
+      {/* Step 17: Persistent Registry / HR Entry Form */}
+      <form onSubmit={handleSaveEntry} className="mt-3 rounded-lg bg-slate-900/60 border border-slate-800 p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+        <input
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          placeholder="Full name *"
+          required
+          className="rounded-md bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500"
+        />
+        <select
+          value={newGroup}
+          onChange={(e) => setNewGroup(e.target.value as RegistryGroupId)}
+          className="rounded-md bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100"
+        >
+          <option value="hired">Hired</option>
+          <option value="quarantined">Quarantined</option>
+          <option value="apprehended">Apprehended</option>
+        </select>
+        <input
+          value={newBadge}
+          onChange={(e) => setNewBadge(e.target.value)}
+          placeholder="Badge / ID # (optional)"
+          className="rounded-md bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500"
+        />
+        <input
+          value={newVehicle}
+          onChange={(e) => setNewVehicle(e.target.value)}
+          placeholder="Vehicle / HR note (optional)"
+          className="rounded-md bg-slate-950 border border-slate-700 px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500"
+        />
+        <button
+          type="submit"
+          disabled={savingEntry || !newName.trim()}
+          className="rounded-md bg-sky-600/80 border border-sky-500/40 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-600 disabled:opacity-40"
+        >
+          {savingEntry ? 'Saving…' : 'Save entry'}
+        </button>
+      </form>
+      {regError && <p className="text-[11px] text-amber-300 mt-1.5">Registry sync note: {regError}</p>}
+      {regLoading && <p className="text-[10px] text-slate-500 mt-1">Loading saved registry entries…</p>}
+
       <p className="text-[10px] text-slate-600 mt-3">
-        Simulation — no registry data connected to the app yet. Records
+        Persisted in Supabase (rex_registry_entries, owner-only RLS). Records
         belong to the person in question, never the handler. This lane never
         signs anyone in and can never power or unlock Rex; activation stays
         the owner&rsquo;s fingerprint on the body. ID activation is modeled

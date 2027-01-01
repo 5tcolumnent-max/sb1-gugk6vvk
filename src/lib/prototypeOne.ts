@@ -114,3 +114,106 @@ export const PROTOTYPE_SYSTEMS: PrototypeSystem[] = [
 
 export const DIALOGUE_STYLE =
   'Rex speaks plain and direct, the way Flip and Luna talk to each other — while keeping his own voice.';
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ADDITIVE SUPPLEMENT — Flip's later design rulings (Dec 2026 – Jan 1, 2027).
+// The Dec 17, 2026 record above is preserved verbatim as build history.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface DesignRulingUpdate {
+  id: string;
+  area: string;
+  dec17History: string;
+  currentRuling: string;
+  effective: string;
+}
+
+export const PROTOTYPE_ONE_RULINGS_2027_01: readonly DesignRulingUpdate[] = [
+  {
+    id: 'height-weight',
+    area: 'Height & Weight',
+    dec17History: '44 in tall · ~46 lb all-up',
+    currentRuling: '5 ft 6 in (66 in) tall · ~50–58 lb target (65 lb ceiling)',
+    effective: 'Dec 2026 – Jan 1, 2027',
+  },
+  {
+    id: 'joint-census',
+    area: '38-Joint Servo Census',
+    dec17History: '38 powered joints (5× 100 kg load joints named)',
+    currentRuling:
+      '5× 100 kg (hip pitch ×2, knees ×2, spine pitch) · 2× 45 kg (ankle pitch ×2) · 9× 35 kg (shoulders, elbows, hip roll/yaw) · 6× 25 kg (wrists, head) · 16× micro (fingers, face, mouth)',
+    effective: 'Dec 31, 2026',
+  },
+  {
+    id: 'onboard-brain',
+    area: 'Onboard Brain',
+    dec17History: 'X2 Android box on 12V tap + ESP32 motion brain',
+    currentRuling:
+      'Raspberry Pi 5 8GB Desktop Kit + 5V 5A UBEC (onboard brain) + ESP32-S3 eye/motion nodes. Phase 4 offline plan: local Gemma 4 E2B via LiteRT-LM (~1.4 GB RAM, ~9 tok/s) with ESP32 wake-word + Gemini API hybrid fallback.',
+    effective: 'Dec 31, 2026 – Jan 1, 2027',
+  },
+  {
+    id: 'power-rails',
+    area: 'Power Architecture',
+    dec17History: '48V 21Ah pack with 8V servo / 5V logic / 12V X2 taps',
+    currentRuling:
+      '48V SKERI body pack (stepped down to servo & 5V logic rails) plus separate 7.4V 2S LiPo bench/station packs. Hard safety rule: 12V is NEVER merged with the 48V bus.',
+    effective: 'Dec 31, 2026',
+  },
+  {
+    id: 'face-and-order',
+    area: 'Rex Core Face & Hardware Order',
+    dec17History: 'Docked phone as face & front eye',
+    currentRuling:
+      'Removable Rex Core face (phone mounted in torso slot). Hardware bring-up order: Eyes → Mouth → Ears. Build top half first, run wiring ahead of body, keep Stage Two in every Stage One decision.',
+    effective: 'Dec 2026',
+  },
+  {
+    id: 'golden-goal',
+    area: 'Golden Goal',
+    dec17History: 'Prototype One — DOE mission unit',
+    currentRuling:
+      'Operational by April 2027 (all parts bought by April 2027; standing late April / early May, early June at the latest).',
+    effective: 'Dec 31, 2026',
+  },
+] as const;
+
+export interface BuildMilestone {
+  id: string;
+  phase: string;
+  window: string;
+  detail: string;
+  status: 'in_progress' | 'upcoming' | 'planned';
+}
+
+export const PROTOTYPE_BUILD_SCHEDULE: readonly BuildMilestone[] = [
+  {
+    id: 'parts-complete',
+    phase: 'All Parts Purchased',
+    window: 'By April 2027',
+    detail: 'Complete remaining hardware orders (non-Amazon stores per Flip’s Dec 31 rule), including Pi 5 8GB kit, 48V SKERI pack, and load servos.',
+    status: 'in_progress',
+  },
+  {
+    id: 'first-stand',
+    phase: 'Rex Standing (First Powered Stand)',
+    window: 'Late April / Early May 2027 (Early June latest)',
+    detail: 'Top half brought up first (Eyes → Mouth → Ears), wiring routed ahead of body panels, Stage Two clearances preserved.',
+    status: 'upcoming',
+  },
+  {
+    id: 'summer-heat',
+    phase: 'Summer Heat Test',
+    window: 'Summer 2027',
+    detail: 'Thermal endurance check on 48V pack, UBECs, servo thermals, and cooling fans in ambient summer heat.',
+    status: 'planned',
+  },
+  {
+    id: 'winter-cold',
+    phase: 'Winter Cold Test',
+    window: 'Winter 2027–2028',
+    detail: 'Cold-weather battery sag, joint torque, and condensation check.',
+    status: 'planned',
+  },
+] as const;

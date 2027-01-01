@@ -11,6 +11,12 @@ import {
   Wifi,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import {
+  listLunaOutboxNotes,
+  queueLunaOutboxNote,
+  updateLunaOutboxStatus,
+  type LunaOutboxItem,
+} from '../lib/rexOutbox';
 
 interface BoardSummary {
   board_id: string;
@@ -213,6 +219,7 @@ export default function RexCommandCenter({
   useEffect(() => {
     mountedRef.current = true;
     void loadSnapshot();
+    void loadLocalTables();
     const timer = window.setInterval(() => void loadSnapshot(), POLL_MS);
     return () => {
       mountedRef.current = false;

@@ -98,3 +98,66 @@ export function wakeGreetingFor(personName: string | null): string {
   }
   return WAKE_RESPONSE;
 }
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Step 14 (Item 18): Crew conversation rules & software speaker-ID discipline.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface ConversationRule {
+  id: string;
+  trigger: string;
+  rule: string;
+}
+
+export const CREW_CONVERSATION_RULES: readonly ConversationRule[] = [
+  {
+    id: 'stop-talking',
+    trigger: '"stop"',
+    rule: 'Stops speech/audio playback at that moment ONLY. Does NOT cancel or stop an active task.',
+  },
+  {
+    id: 'stop-task',
+    trigger: '"stop the task"',
+    rule: 'Exact sentence required to halt or cancel a running task.',
+  },
+  {
+    id: 'at-everyone',
+    trigger: '"at everyone" / "@everyone"',
+    rule: 'Addresses the full crew (Luna, Nori, Gemini, Rex). Otherwise only the named addressee answers.',
+  },
+  {
+    id: 'five-year-plan',
+    trigger: 'Major proposals / long-horizon changes',
+    rule: 'Check against Flip’s five-year plan and flag long-term impacts before acting.',
+  },
+  {
+    id: 'speaker-id',
+    trigger: 'Unknown or unverified speaker',
+    rule: 'Ask "Who is speaking?" — never guess a person’s identity. Owner-only actions require Flip’s verified identity.',
+  },
+] as const;
+
+export function detectStopCommand(text: string): 'stop_task' | 'stop_speech' | null {
+  const norm = text.trim().toLowerCase().replace(/[.!?]+$/g, '');
+  if (norm === 'stop the task' || norm.includes('stop the task')) return 'stop_task';
+  if (norm === 'stop' || /^stop\s+(talking|speaking)$/.test(norm)) return 'stop_speech';
+  return null;
+}
+
+export function resolveSpeakerPrompt(speakerName?: string | null): {
+  identified: boolean;
+  greeting: string;
+} {
+  const clean = (speakerName ?? '').trim();
+  if (!clean) {
+    return {
+      identified: false,
+      greeting: 'Who is speaking? I never guess — please tell me your name.',
+    };
+  }
+  return {
+    identified: true,
+    greeting: `What may I help you with, ${clean}?`,
+  };
+}

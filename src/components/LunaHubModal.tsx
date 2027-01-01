@@ -19,6 +19,9 @@ import {
 } from '../lib/rexVision';
 import RexFaceMenu from './RexFaceMenu';
 import RexGalleryPanel from './RexGalleryPanel';
+import { matchPassToLuna, queueLunaOutboxNote } from '../lib/rexOutbox';
+import { detectStopCommand } from '../lib/wakeResponse';
+import { appendFragment, combineFragments } from '../lib/fragmentHold';
 import RexMediaInset from './RexMediaInset';
 import { OpenMicYield } from '../lib/openMicYield';
 import { awaitingRexReply, rexFaceState } from '../lib/rexFace';
@@ -826,6 +829,24 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     const text = rawText.trim();
     if (!text) return false;
     const lane = laneOverride ?? selected;
+    // Step 14: "stop" stops speech only; never cancels active tasks.
+    const stopCmd = detectStopCommand(text);
+    if (stopCmd === 'stop_speech') {
+      try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
+    }
+    // Step 12: "pass this to Luna" queues in Rex's own local outbox (never touches protected Luna Bridge).
+    if (lane === 'Rex') {
+      const passMatch = matchPassToLuna(text);
+      if (passMatch) {
+        void queueLunaOutboxNote(passMatch.note, 'Rex', passMatch.trigger).then((res) => {
+          setOutboxBanner(
+            res.ok
+              ? 'Queued for Luna in Rex’s local outbox (nothing auto-sent outside the app). Review in Command Center.'
+              : `Could not queue for Luna: ${res.error ?? 'sign in required'}`
+          );
+        });
+      }
+    }
     const intent = lane === 'Rex' ? (explicitVision ?? parseVisionIntent(text)) : null;
     let frame: CapturedFrame | null = null;
     let visionPayload: VisionInvokePayload | undefined;
@@ -899,9 +920,18 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   };
 
   const [draft, setDraft] = useState('');
+  const [holdFragments, setHoldFragments] = useState(false);
+  const [heldFragments, setHeldFragments] = useState<string[]>([]);
+  const [outboxBanner, setOutboxBanner] = useState<string | null>(null);
   const sendTypedLine = () => {
     const text = draft.trim();
     if (!text) return;
+    if (holdFragments) {
+      const next = appendFragment({ enabled: true, fragments: heldFragments }, text);
+      setHeldFragments(next.fragments);
+      setDraft('');
+      return;
+    }
     if (sendHubLine(text)) setDraft('');
   };
 
@@ -1766,19 +1796,65 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
                 What is this?
               </button>
             </div>
-            <form
-              onSubmit={(e) => { e.preventDefault(); sendTypedLine(); }}
-              className="flex flex-1 items-center gap-2"
-            >
-              <input
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder={`Type to ${selected}…`}
-                aria-label={`Type a message to ${selected}`}
-                className="flex-1 min-w-0 rounded-xl bg-slate-800 border border-slate-700/60 px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500/50"
-              />
-              <button type="submit" className="px-4 py-2 rounded-xl bg-sky-600/80 border border-sky-500/40 text-sm font-bold text-white hover:bg-sky-600 transition-colors">Send</button>
-            </form>
+            <div className="flex flex-1 flex-col gap-1.5 min-w-0">
+              {outboxBanner && (
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-sky-950/60 border border-sky-500/40 px-2.5 py-1 text-[11px] text-sky-200">
+                  <span>{outboxBanner}</span>
+                  <button type="button" onClick={() => setOutboxBanner(null)} className="text-sky-400 hover:text-white font-bold">×</button>
+                </div>
+              )}
+              {holdFragments && heldFragments.length > 0 && (
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-amber-950/50 border border-amber-500/40 px-2.5 py-1.5 text-[11px] text-amber-100">
+                  <span className="truncate">Held ({heldFragments.length}): {combineFragments(heldFragments)}</span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const combined = combineFragments(heldFragments);
+                        if (combined && sendHubLine(combined)) setHeldFragments([]);
+                      }}
+                      className="rounded bg-amber-500/30 border border-amber-400/50 px-2 py-0.5 font-bold text-amber-100"
+                    >
+                      Send combined
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHeldFragments([])}
+                      className="rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-slate-300"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              )}
+              <form
+                onSubmit={(e) => { e.preventDefault(); sendTypedLine(); }}
+                className="flex flex-1 items-center gap-2"
+              >
+                <button
+                  type="button"
+                  onClick={() => setHoldFragments((v) => !v)}
+                  title="Fragment-hold: buffer multi-part thoughts before sending"
+                  className={`shrink-0 px-2.5 py-2 rounded-xl border text-xs font-bold transition-colors ${
+                    holdFragments
+                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                      : 'bg-slate-800 border-slate-700/60 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {holdFragments ? `Hold (${heldFragments.length})` : 'Hold'}
+                </button>
+                <input
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder={holdFragments ? `Add fragment for ${selected}…` : `Type to ${selected}…`}
+                  aria-label={`Type a message to ${selected}`}
+                  className="flex-1 min-w-0 rounded-xl bg-slate-800 border border-slate-700/60 px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500/50"
+                />
+                <button type="submit" className="px-4 py-2 rounded-xl bg-sky-600/80 border border-sky-500/40 text-sm font-bold text-white hover:bg-sky-600 transition-colors">
+                  {holdFragments ? 'Add' : 'Send'}
+                </button>
+              </form>
+            </div>
           </div>
           {/* Rex's gallery & files panel (app batch, Dec 29, 2026;
               placement fixed the same day): what the face-card
