@@ -161,6 +161,153 @@ function Sparkline({
 }
 
 
+
+// Phase 3 step 29: configurable 2S rail / overcurrent thresholds (rex_alert_thresholds, owner-only RLS).
+interface ThresholdRow {
+  rule: string;
+  label: string;
+  warn_value: number | null;
+  critical_value: number | null;
+  unit: string | null;
+  enabled: boolean;
+  note: string | null;
+}
+
+function Phase3ThresholdsCard() {
+  const [rows, setRows] = useState<ThresholdRow[]>([]);
+  const [draft, setDraft] = useState<Record<string, { warn: string; crit: string }>>({});
+  const [note, setNote] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data, error } = await (supabase as any)
+      .from('rex_alert_thresholds')
+      .select('rule, label, warn_value, critical_value, unit, enabled, note')
+      .order('rule');
+    if (error || !Array.isArray(data)) { setNote('Thresholds are visible only when signed in as Flip.'); return; }
+    setRows(data as ThresholdRow[]);
+    const d: Record<string, { warn: string; crit: string }> = {};
+    for (const r of data as ThresholdRow[]) d[r.rule] = { warn: r.warn_value == null ? '' : String(r.warn_value), crit: r.critical_value == null ? '' : String(r.critical_value) };
+    setDraft(d);
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const save = async (rule: string) => {
+    const d = draft[rule];
+    if (!d) return;
+    const warn = d.warn.trim() === '' ? null : Number(d.warn);
+    const crit = d.crit.trim() === '' ? null : Number(d.crit);
+    if ((warn != null && !Number.isFinite(warn)) || (crit != null && !Number.isFinite(crit))) { setNote('Enter numbers only.'); return; }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { error } = await (supabase as any)
+      .from('rex_alert_thresholds')
+      .update({ warn_value: warn, critical_value: crit, updated_at: new Date().toISOString() })
+      .eq('rule', rule);
+    setNote(error ? 'Could not save threshold.' : 'Threshold saved.');
+    void load();
+  };
+
+  return (
+    <div className="rounded-xl border border-amber-500/30 bg-slate-950/70 p-3.5 space-y-2">
+      <p className="text-xs font-bold text-amber-200">Power Alert Thresholds — 2S rail &amp; overcurrent</p>
+      <p className="text-[11px] text-slate-400">
+        Checked on every telemetry reading that includes voltage or current. INA219 range is about 3.2 A.
+      </p>
+      {rows.map((r) => (
+        <div key={r.rule} className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5 space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-200">{r.label}</span>
+            <span className="text-[10px] text-slate-500">{r.enabled ? 'on' : 'off'}</span>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap text-[11px] text-slate-400">
+            {r.rule !== 'rail_2s_overvoltage' && (
+              <label className="flex items-center gap-1">Warn
+                <input value={draft[r.rule]?.warn ?? ''} onChange={(e) => setDraft((p) => ({ ...p, [r.rule]: { warn: e.target.value, crit: p[r.rule]?.crit ?? '' } }))}
+                  className="w-16 rounded bg-slate-950 border border-slate-700 px-1.5 py-0.5 text-slate-100" />
+              </label>
+            )}
+            <label className="flex items-center gap-1">Critical
+              <input value={draft[r.rule]?.crit ?? ''} onChange={(e) => setDraft((p) => ({ ...p, [r.rule]: { warn: p[r.rule]?.warn ?? '', crit: e.target.value } }))}
+                className="w-16 rounded bg-slate-950 border border-slate-700 px-1.5 py-0.5 text-slate-100" />
+            </label>
+            <span>{r.unit}</span>
+            <button type="button" onClick={() => void save(r.rule)} className="ml-auto rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-200">Save</button>
+          </div>
+          {r.note && <p className="text-[10px] text-slate-500">{r.note}</p>}
+        </div>
+      ))}
+      {note && <p className="text-[11px] text-amber-200">{note}</p>}
+    </div>
+  );
+}
+
+// Phase 3 step 36: secure OTA releases. Approve/cancel only; uploads and signing happen off the app.
+interface OtaRelease {
+  id: string;
+  board_id: string;
+  version: string;
+  sha256: string;
+  size_bytes: number | null;
+  status: string;
+  device_detail: string | null;
+  created_at: string;
+}
+
+function OtaReleasesCard() {
+  const [rels, setRels] = useState<OtaRelease[]>([]);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const { data, error } = await supabase.functions.invoke('rex-ota?owner=1', { method: 'GET' });
+    if (error || !data) { setNote('Firmware releases are visible only when signed in as Flip.'); return; }
+    setRels(((data as { releases?: OtaRelease[] }).releases) ?? []);
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const act = async (action: 'approve' | 'cancel', id: string) => {
+    setBusy(id);
+    const { data, error } = await supabase.functions.invoke('rex-ota', { method: 'POST', body: { action, release_id: id } });
+    setBusy(null);
+    setNote(error || !data ? 'Could not update the release.' : action === 'approve' ? 'Approved. The board installs it on its next check (about 1 minute).' : 'Cancelled.');
+    void load();
+  };
+
+  return (
+    <div className="rounded-xl border border-sky-500/30 bg-slate-950/70 p-3.5 space-y-2">
+      <p className="text-xs font-bold text-sky-200">Secure Firmware Updates (OTA)</p>
+      <p className="text-[11px] text-slate-400">
+        A board installs an update only after you approve it here, and only if its SHA-256 and signature match the key baked into the firmware. A new image that does not start healthy rolls back automatically.
+      </p>
+      {rels.length === 0 ? (
+        <p className="text-[11px] text-slate-500">No firmware releases yet.</p>
+      ) : (
+        rels.map((r) => (
+          <div key={r.id} className="rounded-lg border border-slate-800 bg-slate-900/70 p-2.5 flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-slate-200">{r.board_id} → {r.version}</p>
+              <p className="text-[10px] text-slate-500 truncate">sha256 {r.sha256.slice(0, 16)}… · {r.status}{r.device_detail ? ' · ' + r.device_detail : ''}</p>
+            </div>
+            <div className="flex gap-1 shrink-0">
+              {r.status === 'pending' && (
+                <button type="button" disabled={busy === r.id} onClick={() => { if (window.confirm('Approve this firmware update for ' + r.board_id + '?')) void act('approve', r.id); }}
+                  className="rounded bg-emerald-600/80 border border-emerald-500/40 px-2 py-0.5 text-[11px] font-bold text-white">Approve</button>
+              )}
+              {(r.status === 'pending' || r.status === 'approved') && (
+                <button type="button" disabled={busy === r.id} onClick={() => void act('cancel', r.id)}
+                  className="rounded bg-slate-800 border border-slate-700 px-2 py-0.5 text-[11px] text-slate-300">Cancel</button>
+              )}
+            </div>
+          </div>
+        ))
+      )}
+      {note && <p className="text-[11px] text-sky-200">{note}</p>}
+    </div>
+  );
+}
+
 // Phase 2 step 23: cloud e-stop flag for rex-body-1 (rex-body function, owner-only writes).
 // The flag can only STOP motion. Clearing it never arms servos; arming stays a
 // manual serial "reset" + "arm" at the bench. The hardware e-stop works without the cloud.
@@ -615,6 +762,8 @@ export default function RexCommandCenter({
         })}
       </div>
       <BodyEstopCard />
+      <Phase3ThresholdsCard />
+      <OtaReleasesCard />
     </div>
   );
 }

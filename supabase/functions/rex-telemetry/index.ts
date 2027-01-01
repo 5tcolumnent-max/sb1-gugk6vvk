@@ -395,6 +395,93 @@ async function evaluateTelemetryRules(
       await resolveAlert(supabaseUrl, serviceHeaders, boardId, 'voltage_out_of_range');
     }
   }
+
+  // 5) Phase 3 (step 29): configurable 2S rail + overcurrent rules from rex_alert_thresholds.
+  //    Additive: the older voltage_out_of_range rule above is unchanged.
+  await evaluateConfigurableRailRules(supabaseUrl, serviceHeaders, serviceKey, boardId, latest);
+}
+
+interface ThresholdRow {
+  rule: string;
+  warn_value: number | null;
+  critical_value: number | null;
+  enabled: boolean;
+}
+
+async function evaluateConfigurableRailRules(
+  supabaseUrl: string,
+  serviceHeaders: Record<string, string>,
+  serviceKey: string,
+  boardId: string,
+  latest: TelemetryRow,
+): Promise<void> {
+  let rows: ThresholdRow[] = [];
+  try {
+    const res = await fetch(
+      `${supabaseUrl}/rest/v1/rex_alert_thresholds?select=rule,warn_value,critical_value,enabled`,
+      { headers: serviceHeaders, signal: AbortSignal.timeout(3_000) },
+    );
+    if (res.ok) rows = (await res.json()) as ThresholdRow[];
+  } catch {
+    return;
+  }
+  const byRule = new Map(rows.map((r) => [r.rule, r]));
+
+  const v = latest.voltage_v;
+  const low = byRule.get('rail_2s_low');
+  if (v !== null && low?.enabled) {
+    const warn = low.warn_value ?? 7.0;
+    const crit = low.critical_value ?? 6.6;
+    if (v < warn) {
+      await openOrUpdateAlert(supabaseUrl, serviceHeaders, serviceKey, {
+        board_id: boardId,
+        rule: 'rail_2s_low',
+        severity: v < crit ? 'critical' : 'warning',
+        message: `${boardId} 2S rail low (${v.toFixed(2)} V; warn < ${warn} V, critical < ${crit} V).`,
+        value: v,
+        threshold: v < crit ? crit : warn,
+      });
+    } else if (v >= warn + 0.1) {
+      await resolveAlert(supabaseUrl, serviceHeaders, boardId, 'rail_2s_low');
+    }
+  }
+
+  const over = byRule.get('rail_2s_overvoltage');
+  if (v !== null && over?.enabled) {
+    const limit = over.critical_value ?? 8.6;
+    if (v > limit) {
+      await openOrUpdateAlert(supabaseUrl, serviceHeaders, serviceKey, {
+        board_id: boardId,
+        rule: 'rail_2s_overvoltage',
+        severity: 'critical',
+        message: `${boardId} 2S rail overvoltage (${v.toFixed(2)} V > ${limit} V).`,
+        value: v,
+        threshold: limit,
+      });
+    } else if (v <= limit - 0.05) {
+      await resolveAlert(supabaseUrl, serviceHeaders, boardId, 'rail_2s_overvoltage');
+    }
+  }
+
+  const oc = byRule.get('rail_overcurrent');
+  const ma = latest.current_ma;
+  if (ma !== null && oc?.enabled) {
+    const a = Math.abs(ma);
+    const warn = oc.warn_value ?? 2800;
+    const crit = oc.critical_value ?? 3100;
+    if (a >= warn) {
+      await openOrUpdateAlert(supabaseUrl, serviceHeaders, serviceKey, {
+        board_id: boardId,
+        rule: 'rail_overcurrent',
+        severity: a >= crit ? 'critical' : 'warning',
+        message: `${boardId} servo rail current high (${Math.round(a)} mA; warn ${warn} mA, critical ${crit} mA; INA219 range ~3.2 A).`,
+        value: a,
+        threshold: a >= crit ? crit : warn,
+      });
+    } else if (a < warn * 0.9) {
+      await resolveAlert(supabaseUrl, serviceHeaders, boardId, 'rail_overcurrent');
+    }
+  }
 }
 
 Deno.serve(async (req: Request): Promise<Response> => {
