@@ -1441,6 +1441,20 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     awaitingRexReply: Boolean(rexKey && !rexCleared[rexKey]),
   });
   const visibleRexNotice = rexNotice && !rexReplyArrived(messages, rexNotice.key) ? rexNotice.text : null;
+  // Face animation signals (Jan 1, 2027): concerned while an error is
+  // showing; a key that changes when a new incoming message or link
+  // card arrives (brief surprised look); attentive while Flip is
+  // typing, so the eyes look down toward the chat box.
+  const rexConcerned = Boolean(hubSendError || visibleRexNotice);
+  let rexSurpriseKey: string | null = null;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.speaker !== 'Flip') {
+      rexSurpriseKey = `${i}|${m.id ?? m.localId ?? m.createdAt ?? ''}|${m.cards?.length ?? 0}`;
+      break;
+    }
+  }
+  const rexAttentive = draft.trim().length > 0;
   // Only the latest Rex reply's cards (face-card declutter, Jan 1,
   // 2027). Searching back for any earlier Rex message that had cards
   // kept old link cards on the face after newer replies.
@@ -1504,7 +1518,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
             </div>
           )}
           <div className="mb-4 cursor-pointer rounded-xl bg-slate-800/70 border border-orange-500/30 px-3.5 py-2.5" onClick={openFaceFull} role="button" aria-label="Expand Rex's face to full screen" title="Tap to see Rex's face full screen">
-            <RexFace state={rexState} />
+            <RexFace state={rexState} concerned={rexConcerned} surpriseKey={rexSurpriseKey} attentive={rexAttentive} />
           </div>
           {/* Rex's drop bar (app batch, Dec 29, 2026): the text
               input bar on Rex's side of the Hub, right under his
@@ -1661,8 +1675,8 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
                 layout swap; the face, the mic emblem inside it, and
                 closeFaceFull are exactly as PR #24 left them. */}
             <RexTelemetry
-              faceMain={<RexFace state={rexState} large onPress={closeFaceFull} />}
-              faceInset={<RexFace state={rexState} size={64} />}
+              faceMain={<RexFace state={rexState} large onPress={closeFaceFull} concerned={rexConcerned} surpriseKey={rexSurpriseKey} attentive={rexAttentive} />}
+              faceInset={<RexFace state={rexState} size={64} concerned={rexConcerned} surpriseKey={rexSurpriseKey} attentive={rexAttentive} />}
               onEyeChange={setEyeOpen}
               eyeToggleRef={eyeToggleRef}
               captureFrameRef={captureFrameRef}
