@@ -167,6 +167,10 @@ function hubRowToMessage(row: HubRow): HubMessage {
   if (row.author === 'nori' || (row.note_key ?? '').startsWith('hub:nori-reply:')) {
     return { speaker: 'Nori', text: row.body, id: row.id, createdAt: row.created_at };
   }
+  if (lane === 'Rex' && row.author === 'luna') {
+    // Jan 1, 2027: a line Luna posted in Rex's lane is shown as Luna, not Rex.
+    return { speaker: 'Luna', text: row.body, id: row.id, createdAt: row.created_at };
+  }
   if (lane === 'Rex') {
     const parsed = parseRexCards(parseChatMedia(row.body).text);
     return {

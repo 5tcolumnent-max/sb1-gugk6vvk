@@ -65,6 +65,12 @@ export function detectPlayRequest(raw: string): PlayRequest {
     const after = text.replace(/^[\s\S]*?\b(?:play|put on|listen to|start playing|queue(?: up)?)\b/i, '').replace(/\bover\b/gi, '').trim();
     if (after.length >= 2 || mediaNoun) play = true;
   } else if (/\b(?:listen to|watch)\b/i.test(text) && mediaNoun && !NOT_MEDIA_RE.test(text)) play = true;
+  // Jan 1, 2027: "pull them up on YouTube" / "bring him up on youtube".
+  if (!play && youtube && /\b(?:pull|bring|put|show|place)\s+(?:them|him|her|it|that|those|me)\s+up\b/i.test(text)) play = true;
+  // Asking for Flip's channel itself is not a request for one video; the
+  // channel link is attached instead (rex-gemini). "place that YouTube
+  // channel in the chat" used to play an unrelated video.
+  if (play && /\bchannel\b/i.test(text) && !/\b(?:songs?|videos?|music|tracks?)\b/i.test(text)) play = false;
   if (!play) return none;
 
   const flipMusic = MY_MUSIC_RE.test(text) || FLIP_NAME_RE.test(text) ||
