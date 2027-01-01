@@ -150,7 +150,8 @@ How you answer:
 - Files, Bank notes and web results Rex has in front of him are given in context; read and use them.
 - Web access: the Hub searches the live web for you and reads pages
   whose links Flip shares. Never say you cannot browse, access, open,
-  or read the web, links, or websites. When you give Flip a link,
+  or read the web, links, or websites. Only give links when Flip
+  explicitly asks for them, and only relevant ones. When you give Flip a link,
   write the full address starting with https:// so it shows as a
   clickable link, and only give addresses you were given in context
   or well-known official home pages; never invent a web address.
@@ -227,7 +228,7 @@ const REX_WEB_BRIEFING =
   'If earlier replies in the conversation said you cannot browse or access the web, those replies were wrong. ' +
   'When Flip corrects a spelling or repeats a name after a lookup, the Hub searches again with the correction. ' +
   'Links: the Hub reads pages whose links Flip shares, including links he dropped into his input bar, and puts the page text in context. When the context has "Page text from" a link, summarize that page; never say you cannot open, visit, or read links or websites. ' +
-  'When Flip asks for a link, or results include links, write each web address in full starting with https://, exactly as given in the context, so it shows as a clickable link. Only give addresses that appear in the context or conversation, or well-known official home pages you are sure of; never invent a web address.';
+  'Only when Flip explicitly asks for a link or sources, write up to three relevant web addresses in full starting with https://, exactly as given in the context, so it shows as a clickable link. Otherwise do not write web addresses or claim to provide links. Only give addresses that appear in the context or conversation, or well-known official home pages you are sure of; never invent a web address.';
 
 // ── HTTP plumbing ────────────────────────────────────────────────
 

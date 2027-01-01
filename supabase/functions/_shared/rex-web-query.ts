@@ -42,10 +42,52 @@ function hasUrl(text: string): boolean {
   return /https?:\/\/\S+/i.test(text);
 }
 
+export const EXPLICIT_WEB_SEARCH_RE =
+  /\b(?:search(?:\s+the)?\s+(?:web|internet|online|google|youtube)|(?:look|search)\s+(?:it\s+|this\s+|that\s+)?up|(?:on|from)\s+(?:the\s+)?(?:web|internet|google|youtube|wikipedia)|web\s+search|google\s+(?:it|for)|online)\b/i;
+
+// Conversational lines, questions about Rex or Flip's own records, and memory
+// questions are answered from the conversation, not by searching the web.
+export function isConversationalLine(text: string): boolean {
+  const t = (text ?? '').replace(/[’]/g, "'").trim();
+  if (!t) return false;
+  if (hasUrl(t) || EXPLICIT_WEB_SEARCH_RE.test(t)) return false;
+  if (/\b(?:weather|forecast|news|headlines|prices?|stocks?|scores?)\b/i.test(t)) return false;
+  const patterns = [
+    /\b(?:do|did|can|could)\s+you\s+(?:still\s+)?(?:remember|recall|know)\b[^.?!]*\b(?:my|i|we|our|me)\b/i,
+    /\bremember\s+(?:what|when|where|who|my|the\s+thing)\b/i,
+    /\bwhat\s+(?:did|have)\s+(?:i|we)\b/i,
+    /\b(?:i|we)\s+(?:told|asked|said\s+to)\s+you\b/i,
+    /\bwhat(?:'s|\s+is|\s+was)\s+my\s+(?:address|name|home\s+address|memory|memories|notes?|bank)\b/i,
+    /\bwhere\s+(?:do\s+i\s+live|did\s+i|have\s+i)\b/i,
+    /\b(?:from|in)\s+(?:my|your)\s+(?:memory|bank|notes)\b/i,
+    /\bmy\s+(?:saved|memory)\b/i,
+    /\b(?:in|on|from|about)\s+(?:our|this|the)\s+(?:chat|conversation|hub)\b/i,
+    /\b(?:who(?:'s|\s+is)|what(?:'s|\s+is)|why(?:'s|\s+is))\b[^.?!]*\b(?:your|our)\b/i,
+    /\b(?:how|what)\s+(?:are|were|did|have|do)\s+you\s+(?:doing|feeling|feel|think|been|today|up\s+to)\b/i,
+    /\b(?:you\s+will|will\s+you|are\s+you\s+going\s+to|can\s+you|could\s+you)\b[^.?!]*\b(?:inform|notify|tell|let)\s+me\b/i,
+    /\b(?:tell|ask|message)\s+nori\b/i,
+    /\bwhat(?:'s|\s+is)\s+(?:on|in)\s+your\b/i,
+    /\bwhat\s+do\s+you\s+(?:need|remember|know\s+about\s+me)\b/i,
+    /\bhow\s+are\s+you\b/i,
+  ];
+  if (patterns.some((p) => p.test(t))) return true;
+  // First-person small talk such as "I'm just relaxing here tonight".
+  if (/^(?:(?:hey|hi|hello|ok|okay|all right|alright|so|well|rex)[\s,]+)*(?:i'm|i am|im|i feel|i just|i was|we're|we are|i went|i'll be|i've been)\b/i.test(t) &&
+      !/[?]|\b(?:who|what|when|where|why|how|which|find|search|look|tell me|explain|research)\b/i.test(t)) return true;
+  // "okay let me know when she tells you her answer", "inform me when you're done":
+  // the time word here is conversational, not a request to look something up.
+  const stripped = t
+    .replace(/\b(?:let|letting)\s+me\s+know\b[^.?!]*/gi, ' ')
+    .replace(/\bwhen(?:ever)?\s+(?:you(?:'re|\s+are)?|she|he|they|it(?:'s)?|i(?:'m)?|we)\b/gi, ' ');
+  if (stripped !== t && !WEB_LOOKUP_PATTERN.test(stripped)) return true;
+  return false;
+}
+
 export function needsWebLookup(text: string): boolean {
   const t = (text ?? '').trim();
   if (!t || NO_SEARCH_PATTERN.test(t)) return false;
   if (hasUrl(t)) return true;
+  if (isConversationalLine(t)) return false;
   return WEB_LOOKUP_PATTERN.test(t);
 }
 
@@ -156,7 +198,10 @@ export function isFollowUpCandidate(text: string): boolean {
 }
 
 function refersBack(text: string): boolean {
-  return /\b(?:that|this|the same)\s+(?:video|channel|profile|one|person|guy|name|page|song)\b|\b(?:it|again)\b/i.test(text ?? '');
+  const t = (text ?? '').trim();
+  if (/\b(?:that|this|the same)\s+(?:video|channel|profile|one|person|guy|name|page|song)\b|\bagain\b/i.test(t)) return true;
+  // A bare "it" only continues a lookup in a short follow-up, not in a new question.
+  return /\bit\b/i.test(t) && stripFiller(t).split(/\s+/).filter(Boolean).length <= 5;
 }
 
 function cleanSubject(text: string): string {
@@ -191,6 +236,7 @@ export function planLookup(current: string, currentCreatedAt: string, prior: Pri
   const none: LookupPlan = { run: false, query: '', followUp: false, youtube: false, selfLookup: false, reason: 'no lookup' };
   const text = (current ?? '').trim();
   if (!text || RADIO_ONLY.test(text)) return none;
+  if (isConversationalLine(text)) return none;
 
   const lines = prior
     .filter((p) => p && typeof p.body === 'string' && !RADIO_ONLY.test(p.body.trim()))
