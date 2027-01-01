@@ -25,6 +25,7 @@ import {
   FileText,
   Paperclip,
   Users,
+  Settings,
   Trash2, Moon, Phone, Mic, MicOff,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -38,8 +39,10 @@ import AuditLog from './AuditLog';
 import ThreatAlertBanner from './ThreatAlertBanner';import LunaHubModal from './LunaHubModal';
 import RexNotifyToggle from './RexNotifyToggle';
 import { startRexNotifyWatcher } from '../lib/rexNotify';
+import ConfigPanel from './config/ConfigPanel';
+import { isRexOwner } from '../lib/rexOwner';
 
-type SectionId = 'dashboard' | 'forensic_ai' | 'robotics' | 'human_resources' | 'safety_scanner' | 'audit_log';
+type SectionId = 'dashboard' | 'forensic_ai' | 'robotics' | 'human_resources' | 'safety_scanner' | 'audit_log' | 'config';
 
 interface NavItem {
   id: SectionId;
@@ -92,6 +95,15 @@ const NAV_ITEMS: NavItem[] = [
     sublabel: 'Federal-Nexus Documentation',
     accent: 'emerald',
   },
+  // Restored Jan 1, 2027 from the earlier Bolt/Ratwag build: the
+  // Configuration tab (Preferences & Security). Shown only to Flip.
+  {
+    id: 'config',
+    label: 'Configuration',
+    icon: Settings,
+    sublabel: 'Preferences & Security',
+    accent: 'slate',
+  },
 ];
 
 const ACCENT_ACTIVE: Record<string, string> = {
@@ -101,6 +113,7 @@ const ACCENT_ACTIVE: Record<string, string> = {
   rose: 'bg-rose-900/20 border-rose-700/30 text-rose-300',
   orange: 'bg-orange-900/20 border-orange-700/30 text-orange-300',
   emerald: 'bg-emerald-900/20 border-emerald-700/30 text-emerald-300',
+  slate: 'bg-slate-800/60 border-slate-600/50 text-slate-300',
 };
 
 const ACCENT_INDICATOR: Record<string, string> = {
@@ -110,6 +123,7 @@ const ACCENT_INDICATOR: Record<string, string> = {
   rose: 'bg-rose-400',
   orange: 'bg-orange-400',
   emerald: 'bg-emerald-400',
+  slate: 'bg-slate-400',
 };
 
 const ACCENT_ICON: Record<string, string> = {
@@ -119,6 +133,7 @@ const ACCENT_ICON: Record<string, string> = {
   rose: 'text-rose-400',
   orange: 'text-orange-400',
   emerald: 'text-emerald-400',
+  slate: 'text-slate-300',
 };
 
 const SECTION_HEADERS: Record<SectionId, { title: string; sub: string }> = {
@@ -128,6 +143,7 @@ const SECTION_HEADERS: Record<SectionId, { title: string; sub: string }> = {
   human_resources: { title: 'Human Resource Department', sub: 'Personnel registry — Registry ID Pad face cards, clearance levels and issued equipment' },
   safety_scanner: { title: 'Safety Scanner', sub: 'Micro-imagery pathogen detection — bacterial morphology analysis — BSL hazard classification' },
   audit_log: { title: 'Audit Log', sub: 'Federal-nexus activity documentation — all module events logged for transparency and compliance' },
+  config: { title: 'Configuration', sub: 'Platform preferences, notification settings, security policies, and data management controls' },
 };
 
 function StatusBar() {
@@ -704,6 +720,8 @@ function MicPermissionButton() {
 export default function SovereignShell() {
   const { session, signOut } = useAuth();
   const [activeSection, setActiveSection] = useState<SectionId>('dashboard');
+  // Configuration is owner-only (restored admin controls, Jan 1, 2027).
+  const navItems = NAV_ITEMS.filter(item => item.id !== 'config' || isRexOwner(session?.user?.id));
   const [collapsed, setCollapsed] = useState(false); const [lunaHubOpen, setLunaHubOpen] = useState(false); const [lunaHubQuickTalk, setLunaHubQuickTalk] = useState(false);
   // Rex notification path: a tap on a phone notification lands on
   // /?action=open-hub&hubmsg=<bridge row id>. Open the Hub on load and
@@ -786,7 +804,7 @@ export default function SovereignShell() {
         </div>
 
         <nav className="flex-1 px-2 py-4 space-y-1 overflow-y-auto">
-          {NAV_ITEMS.map(item => {
+          {navItems.map(item => {
             const Icon = item.icon;
             const isActive = activeSection === item.id;
             return (
@@ -944,13 +962,14 @@ export default function SovereignShell() {
           {activeSection === 'human_resources' && <RegistryPanel />}
           {activeSection === 'safety_scanner' && <SafetyScanner />}
           {activeSection === 'audit_log' && <AuditLog />}
+          {activeSection === 'config' && isRexOwner(session?.user?.id) && <ConfigPanel />}
         </main>
       </div>
 
       {/* Mobile bottom navigation */}
       <nav className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-slate-900/95 border-t border-slate-800/60" style={{ backdropFilter: 'blur(12px)' }}>
         <div className="flex items-stretch">
-          {NAV_ITEMS.map(item => {
+          {navItems.map(item => {
             const Icon = item.icon;
             const isActive = activeSection === item.id;
             return (

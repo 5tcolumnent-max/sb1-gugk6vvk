@@ -28,6 +28,7 @@ import AskLunaPanel from './AskLunaPanel';
 import WebLookupPanel from './WebLookupPanel';
 import { useAuth } from '../lib/authContext';
 import SimulatedBadge from './SimulatedBadge';
+import RexAuthorizationPanel from './RexAuthorizationPanel';
 
 type DroneType = 'aerial' | 'aquatic';
 type DroneStatus = 'standby' | 'active' | 'returning' | 'emergency' | 'offline';
@@ -485,6 +486,9 @@ export default function RoboticsDashboard() {
           <DroneCard key={t.droneId} telemetry={t} onStatusChange={handleStatusChange} />
         ))}
       </div>
+
+      {/* Restored Jan 1, 2027: human authorization sign-off + log (owner only). */}
+      <RexAuthorizationPanel units={Object.values(telemetry).map(t => ({ droneId: t.droneId, missionId: t.missionId, status: t.status }))} />
 
       <PrototypeOnePanel />
 
