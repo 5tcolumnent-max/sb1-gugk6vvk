@@ -36,7 +36,40 @@ export type RexEmailCard = {
   url: string;
 };
 
-export type RexCard = RexLinkCard | RexEmailCard;
+export type RexYouTubeCard = {
+  v: 1;
+  type: 'youtube';
+  videoId: string;
+  title: string;
+  channel: string;
+  url: string;
+};
+
+export type RexCard = RexLinkCard | RexEmailCard | RexYouTubeCard;
+
+const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+// Pulls the 11-character video id out of a YouTube watch/share/shorts/embed URL.
+export function youTubeIdFromUrl(raw: string): string | null {
+  if (typeof raw !== 'string') return null;
+  try {
+    const u = new URL(raw.trim());
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+    const host = u.hostname.toLowerCase().replace(/^(?:www\.|m\.)/, '');
+    let id: string | null = null;
+    if (host === 'youtu.be') id = u.pathname.split('/').filter(Boolean)[0] ?? null;
+    else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+      if (u.pathname === '/watch') id = u.searchParams.get('v');
+      else {
+        const m = u.pathname.match(/^\/(?:shorts|embed|live)\/([A-Za-z0-9_-]{11})/);
+        id = m ? m[1] : null;
+      }
+    }
+    return id && YOUTUBE_ID_RE.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
 
 const REX_CARD_BLOCK_RE = /```rex-card\s*([\s\S]*?)```/gi;
 
@@ -111,6 +144,20 @@ function validateCard(raw: unknown): RexCard | null {
       url: safe.url,
       host: safe.host,
     };
+  }
+
+  // YouTube player card (Jan 1, 2027): only a real 11-character video id
+  // that matches the card's own youtube.com watch link is accepted.
+  if (obj.type === 'youtube') {
+    const videoId = typeof obj.videoId === 'string' ? obj.videoId.trim() : '';
+    if (!YOUTUBE_ID_RE.test(videoId)) return null;
+    const url = typeof obj.url === 'string' && obj.url.trim()
+      ? obj.url.trim()
+      : 'https://www.youtube.com/watch?v=' + videoId;
+    if (youTubeIdFromUrl(url) !== videoId) return null;
+    const title = typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim().slice(0, 140) : 'YouTube video';
+    const channel = typeof obj.channel === 'string' ? obj.channel.trim().slice(0, 80) : '';
+    return { v: 1, type: 'youtube', videoId, title, channel, url: 'https://www.youtube.com/watch?v=' + videoId };
   }
 
   if (obj.type === 'email') {

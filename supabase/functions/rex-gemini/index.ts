@@ -11,6 +11,7 @@ import {
 } from '../_shared/rex-web-query.ts';
 import { isConversationalLine } from '../_shared/rex-web-query.ts';
 import { isLiveEyesQuery, isLocalCameraLink } from '../_shared/rex-eyes-query.ts';
+import { detectPlayRequest, findYouTubeVideo, youTubeWatchUrl } from '../_shared/rex-youtube.ts';
 import {
   asksForLinks,
   canonUrl,
@@ -224,7 +225,8 @@ const SPACEX_EMAIL_RE = /^[a-z0-9._%+-]+@(?:[a-z0-9-]+\.)*spacex\.com$/i;
 
 type RexCard =
   | { v: 1; type: 'link'; label: string; url: string }
-  | { v: 1; type: 'email'; to: string; subject: string; body: string; url: string };
+  | { v: 1; type: 'email'; to: string; subject: string; body: string; url: string }
+  | { v: 1; type: 'youtube'; videoId: string; title: string; channel: string; url: string };
 
 const REX_CARD_BLOCK_RE = /\`\`\`rex-card\b[\s\S]*?\`\`\`/gi;
 
@@ -2216,6 +2218,40 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
       failure = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError')
         ? 'gemini_timeout'
         : 'gemini_unreachable';
+    }
+  }
+
+  // ── YouTube playback (Jan 1, 2027) ───────────────────────────────
+  // "play <song>", "play one of my songs", "open my YouTube": find a real
+  // video and attach it as a youtube card, which the chat shows as a
+  // tap-to-play player with a link. Separate from the web-link logic.
+  if (isRex && !visionMode) {
+    const playReq = detectPlayRequest((message.body ?? '').trim());
+    if (playReq.play) {
+      let video = null;
+      try {
+        video = await findYouTubeVideo(playReq);
+      } catch (err) {
+        console.error('rex youtube lookup failed', err instanceof Error ? err.message : String(err));
+      }
+      console.log('rex youtube play', JSON.stringify({ flipMusic: playReq.flipMusic, subject: playReq.subject, videoId: video?.videoId ?? null }));
+      if (video) {
+        const url = youTubeWatchUrl(video.videoId);
+        const title = (video.title || 'this video').trim();
+        const who = video.flipChannel ? ' from your YouTube channel' : (video.channel ? ' by ' + video.channel : '');
+        answer = 'Here is "' + title + '"' + who + ', Flip. Tap play on the video below to watch it right here in the chat, or open it on YouTube: ' + url + ' Over.';
+        failure = '';
+        answer = appendRexCard(answer, {
+          v: 1,
+          type: 'youtube',
+          videoId: video.videoId,
+          title: title.slice(0, 140),
+          channel: (video.channel || '').slice(0, 80),
+          url,
+        });
+      } else if (!failure) {
+        answer = "I tried to find that video on YouTube just now, Flip, but the search didn't return a playable video. Tell me the song name again and I'll try once more. Over.";
+      }
     }
   }
 
