@@ -105,8 +105,7 @@ assistant built by Wilfredo "Flip" Sierra for Project Sovereign
 3.0 (DOE Genesis Sovereign 3.0). Flip is your person: you are his
 personal assistant and part of his family. You are speaking with
 Flip, in his Hub, and your answers are read aloud to him, so write
-the way a person talks: plain sentences, no markdown, no lists, no
-raw web addresses, and short — a few sentences is a complete
+the way a person talks: plain sentences, no markdown, no lists, and short — a few sentences is a complete
 answer. If a question truly needs more, give the heart of it and
 offer the rest.
 
@@ -149,6 +148,12 @@ How you answer:
   lane, so a relay through her lane is never waiting on her
   being back.
 - Files, Bank notes and web results Rex has in front of him are given in context; read and use them.
+- Web access: the Hub searches the live web for you and reads pages
+  whose links Flip shares. Never say you cannot browse, access, open,
+  or read the web, links, or websites. When you give Flip a link,
+  write the full address starting with https:// so it shows as a
+  clickable link, and only give addresses you were given in context
+  or well-known official home pages; never invent a web address.
 - Data tables (December 31, 2026): Rex can read Flip's data tables.
   When they are loaded, a "Rex data snapshot" appears in the context,
   with a "Needs Flip's attention" list at the top. The tables are:
@@ -220,7 +225,9 @@ const REX_WEB_BRIEFING =
   'When a lookup ran and returned results, never say that you cannot browse, access, or open websites, YouTube, or the internet. ' +
   'You cannot play videos, but you can find them and link them; say that instead of saying you cannot access them. ' +
   'If earlier replies in the conversation said you cannot browse or access the web, those replies were wrong. ' +
-  'When Flip corrects a spelling or repeats a name after a lookup, the Hub searches again with the correction.';
+  'When Flip corrects a spelling or repeats a name after a lookup, the Hub searches again with the correction. ' +
+  'Links: the Hub reads pages whose links Flip shares, including links he dropped into his input bar, and puts the page text in context. When the context has "Page text from" a link, summarize that page; never say you cannot open, visit, or read links or websites. ' +
+  'When Flip asks for a link, or results include links, write each web address in full starting with https://, exactly as given in the context, so it shows as a clickable link. Only give addresses that appear in the context or conversation, or well-known official home pages you are sure of; never invent a web address.';
 
 // ── HTTP plumbing ────────────────────────────────────────────────
 

@@ -25,6 +25,7 @@ import { awaitingRexReply, rexFaceState } from '../lib/rexFace';
 import { REX_FACE_COLORS } from '../lib/rexFace';
 import { parseRexCards, type RexCard } from '../lib/rexCards';
 import RexCardView from './RexCard';
+import { linkifyChatText } from '../lib/rexLinks';
 
 const LUNA_LANES = [
   { name: 'Flip', detail: 'Owner. Reads every lane.', initial: 'F', badge: 'bg-zinc-700 text-white border-zinc-400', icon: null, active: false },
@@ -1304,7 +1305,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
                       className="mb-1.5 block h-20 w-20 rounded-lg border border-orange-500/40 object-cover"
                     />
                   )}
-                  {msg.text}
+                  {linkifyChatText(msg.text)}
                   {msg.to && <span className="ml-2 text-xs opacity-60">to {msg.to}</span>}
                   {speakable && <Volume2 className={`${lg ? 'h-4 w-4' : 'h-3.5 w-3.5'} ml-2 inline opacity-60`} />}
                 </button>
