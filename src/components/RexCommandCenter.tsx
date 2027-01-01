@@ -665,6 +665,67 @@ function CollectorsAndHandlersCard() {
   );
 }
 
+
+// Item 39 — harvested SWEEPIN edge/bump sensors and smart-scale load cells
+interface SweeperScaleData {
+  any_cliff?: boolean;
+  any_bump?: boolean;
+  edge?: Array<{ cliff?: boolean; seen?: boolean }>;
+  bump?: Array<{ pressed?: boolean; seen?: boolean }>;
+  load?: { ok?: boolean; calibrated?: boolean; raw?: number | null; grams?: number | null };
+}
+
+function SweeperScaleLine() {
+  const [reading, setReading] = useState<{ ts: string; board_id: string; data: SweeperScaleData } | null>(null);
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      const res = await supabase
+        .from('rex_telemetry')
+        .select('ts,board_id,extra')
+        .not('extra->sweeper_scale', 'is', null)
+        .order('ts', { ascending: false })
+        .limit(1);
+      if (!active) return;
+      if (res.error) { setState('error'); return; }
+      const row = res.data?.[0] as { ts: string; board_id: string; extra: Record<string, unknown> } | undefined;
+      const data = row?.extra?.sweeper_scale;
+      setReading(row && data && typeof data === 'object' ? { ts: row.ts, board_id: row.board_id, data: data as SweeperScaleData } : null);
+      setState('ready');
+    }
+    load();
+    const timer = window.setInterval(load, 15000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
+
+  const d = reading?.data;
+  const cliff = d ? Boolean(d.any_cliff || d.edge?.some((x) => x.cliff || x.seen)) : false;
+  const bump = d ? Boolean(d.any_bump || d.bump?.some((x) => x.pressed || x.seen)) : false;
+  let loadText = 'no data yet';
+  if (d?.load?.ok) {
+    if (d.load.calibrated && typeof d.load.grams === 'number') loadText = d.load.grams.toFixed(1) + ' g';
+    else if (typeof d.load.raw === 'number') loadText = 'raw ' + d.load.raw + ' (not calibrated)';
+  }
+
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-xs text-slate-300">
+      <span className="font-semibold text-slate-100">Sweeper &amp; scale sensors: </span>
+      {d && reading ? (
+        <span>
+          Edge/cliff: {d.edge?.length ? (cliff ? 'Cliff detected' : 'Floor') : 'no data yet'}
+          {' · '}Bump: {d.bump?.length ? (bump ? 'Bump detected' : 'Clear') : 'no data yet'}
+          {' · '}Load: {loadText}
+          <span className="text-slate-500">{' · '}{reading.board_id}, {new Date(reading.ts).toLocaleString()}</span>
+        </span>
+      ) : (
+        <span>{state === 'loading' ? 'Loading…' : state === 'error' ? 'Could not read edge, bump and load data.' : 'Edge/cliff: no data yet · Bump: no data yet · Load: no data yet'}</span>
+      )}
+    </div>
+  );
+}
+
 export default function RexCommandCenter({
   onOpenEyes,
 }: {
@@ -1043,6 +1104,7 @@ export default function RexCommandCenter({
       <GridAndEnvironmentCard />
       <OfflineAndLocalBrainCard />
       <CollectorsAndHandlersCard />
+      <SweeperScaleLine />
     </div>
   );
 }

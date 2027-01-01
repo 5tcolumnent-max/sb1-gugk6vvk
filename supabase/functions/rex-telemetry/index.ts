@@ -733,6 +733,31 @@ Deno.serve(async (req: Request): Promise<Response> => {
       if (typeof e.buffered === 'boolean') extra.buffered = e.buffered;
       if (typeof e.camera_sensor === 'string') extra.camera_sensor = e.camera_sensor.slice(0, 32);
       if (typeof e.ip === 'string') extra.ip = e.ip.slice(0, 48);
+      // Item 39: harvested edge, bump and load-cell readings. Additive; other extra fields are unchanged.
+      const sweeper = e.sweeper_scale !== undefined ? e.sweeper_scale : extra.sweeper_scale;
+      if (sweeper !== undefined) {
+        if (sweeper && typeof sweeper === 'object' && !Array.isArray(sweeper)) {
+          const s = sweeper as Record<string, unknown>;
+          const obj = (v: unknown): Record<string, unknown> =>
+            v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
+          const num = (v: unknown): number | null => typeof v === 'number' && Number.isFinite(v) ? v : null;
+          const load = obj(s.load);
+          extra.sweeper_scale = {
+            ...s,
+            edge: Array.isArray(s.edge) ? s.edge.slice(0, 4).map((v: unknown) => {
+              const x = obj(v);
+              return { ...x, pin: num(x.pin), mv: num(x.mv), cliff: x.cliff === true, seen: x.seen === true };
+            }) : [],
+            bump: Array.isArray(s.bump) ? s.bump.slice(0, 4).map((v: unknown) => {
+              const x = obj(v);
+              return { ...x, pin: num(x.pin), pressed: x.pressed === true, seen: x.seen === true, count: num(x.count) };
+            }) : [],
+            load: { ...load, ok: load.ok === true, calibrated: load.calibrated === true, raw: num(load.raw), grams: num(load.grams) },
+          };
+        } else {
+          delete extra.sweeper_scale;
+        }
+      }
 
       rowsToInsert.push({
         board_id: boardId,
