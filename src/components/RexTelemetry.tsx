@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { RefreshCw, Video, VideoOff } from 'lucide-react';
+import { MicEmblem } from './RexFace';
 import { captureFrameFromVideo, type CapturedFrame } from '../lib/rexVision';
 
 // ── Rex telemetry — Rex's eye (Dec 28, 2026) ─────────────────────────
@@ -39,6 +40,8 @@ export default function RexTelemetry({
   onEyeChange,
   eyeToggleRef,
   captureFrameRef,
+  micOpen,
+  onToggleMic,
 }: {
   /** Rex's face, main size (the expanded face, emblem included). */
   faceMain: ReactNode;
@@ -58,6 +61,12 @@ export default function RexTelemetry({
    *  and thumbnail from the live eye when it is already on. Returns null
    *  when the eye is off — never turns the camera on. */
   captureFrameRef?: MutableRefObject<(() => CapturedFrame | null) | null>;
+  /** Face-card declutter (Jan 1, 2027): the Hub's real open-mic
+   *  state and toggle, shown as the mic pill in the control row
+   *  beside the EYE pill. Same switch as before, moved out of the
+   *  face so the two pills sit in one row in normal flow. */
+  micOpen?: boolean;
+  onToggleMic?: () => void;
 }) {
   // The eye starts OFF every time this view opens (see header).
   const [on, setOn] = useState(false);
@@ -172,8 +181,8 @@ export default function RexTelemetry({
   useEffect(() => () => { stopStream(); }, []);
 
   return (
-    <div className="flex h-full w-full flex-col">
-      <div className="relative min-h-0 flex-1">
+    <div className="flex min-h-0 w-full flex-1 flex-col">
+      <div className="relative min-h-0 flex-1 overflow-hidden">
         {(!on || !swapped) && <div key="face" className="h-full w-full">{faceMain}</div>}
         {on && (
           <video
@@ -204,15 +213,22 @@ export default function RexTelemetry({
           </div>
         )}
       </div>
-      <div className="flex flex-none flex-col items-center gap-2 px-6 pb-3 pt-2">
-        <div className="flex flex-wrap items-center justify-center gap-2">
+      <div className="relative z-10 flex flex-none flex-col items-center gap-1.5 px-3 pb-2 pt-1">
+        {/* One control row: MIC and EYE side by side when they fit,
+            wrapping with a gap when they don't. Never absolutely
+            positioned, so they cannot land on the name, the caption,
+            or the FROM REX panel. z-10 keeps them above any face
+            overflow. Each pill stops the click so a tap cannot also
+            reach the face's tap-to-go-back handler. */}
+        <div className="flex w-full flex-wrap items-center justify-center gap-2">
+          {onToggleMic && <MicEmblem open={!!micOpen} onToggle={onToggleMic} />}
           <button
             type="button"
-            onClick={toggle}
+            onClick={(e) => { e.stopPropagation(); toggle(); }}
             aria-pressed={on}
             aria-label={on ? 'Rex\u2019s eye (camera) is on — tap to turn it off' : 'Rex\u2019s eye (camera) is off — tap to turn it on'}
             title={on ? 'Rex\u2019s eye is ON — tap to turn off' : 'Rex\u2019s eye is OFF — tap to turn on'}
-            className={`flex items-center gap-3 rounded-full border-2 px-5 py-3 text-sm font-bold transition-colors sm:text-base ${on ? 'border-orange-400/70 bg-orange-500/20 text-orange-100' : 'border-orange-500/50 bg-slate-800/80 text-slate-200'}`}
+            className={`flex min-h-11 items-center gap-2 rounded-full border-2 px-4 py-2.5 text-sm font-bold transition-colors ${on ? 'border-orange-400/70 bg-orange-500/20 text-orange-100' : 'border-orange-500/50 bg-slate-800/80 text-slate-200'}`}
           >
             {on ? (
               <>
@@ -233,7 +249,7 @@ export default function RexTelemetry({
           {on && (
             <button
               type="button"
-              onClick={switchCamera}
+              onClick={(e) => { e.stopPropagation(); switchCamera(); }}
               aria-label={facingMode === 'user' ? 'Switch to back camera' : 'Switch to front camera'}
               title={facingMode === 'user' ? 'Switch to back camera' : 'Switch to front camera'}
               className="flex items-center gap-2 rounded-full border border-slate-600 bg-slate-800/85 px-4 py-3 text-sm font-semibold text-slate-100 hover:bg-slate-700/80 transition-colors"
@@ -250,6 +266,7 @@ export default function RexTelemetry({
             Rex&apos;s eye stays local unless you teach or ask him — then one photo is sent to Gemini and saved privately.
           </p>
         )}
+        <p className="text-center text-xs text-slate-500">Tap Rex&apos;s face to go back</p>
       </div>
     </div>
   );

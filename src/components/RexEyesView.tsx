@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Eye, RefreshCw, Wifi, WifiOff } from 'lucide-react';
+import { ExternalLink, Eye, RefreshCw, Wifi, WifiOff } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 interface EyesResponse {
@@ -18,7 +18,14 @@ interface EyesResponse {
   error?: string;
 }
 
-const POLL_MS = 2000;
+const POLL_MS = 2500;
+
+// Rex's ESP32-S3 eye camera on Flip's home Wi-Fi. The live stream is
+// plain http on a local address, so it cannot be embedded in this
+// https app (browsers block mixed content). Opening it as its own
+// top-level page in a new tab is allowed. Change the address here.
+export const REX_EYE_CAM_HOST = '192.168.1.119';
+export const REX_EYE_LIVE_STREAM_URL = `http://${REX_EYE_CAM_HOST}/stream`;
 
 function formatAge(ageS: number | null): string {
   if (ageS === null || !Number.isFinite(ageS)) return 'never';
@@ -174,9 +181,9 @@ export default function RexEyesView() {
       {!loading && !errorMsg && !displayUrl && !data?.has_frame && (
         <div className="flex flex-col items-center justify-center rounded-xl border border-slate-700/60 bg-slate-900/50 px-6 py-10 text-center">
           <Eye className="mb-2 h-8 w-8 text-slate-500" />
-          <p className="text-sm font-medium text-slate-200">Waiting for Rex’s first frame</p>
+          <p className="text-sm font-medium text-slate-200">Camera offline, no frames yet</p>
           <p className="mt-1 text-xs text-slate-400">
-            Once the ESP32-S3-CAM is powered on and on Wi-Fi, live frames appear here every ~2 seconds.
+            Once the ESP32-S3-CAM is powered on and sending pictures, the latest one appears here and refreshes about every 2.5 seconds.
           </p>
         </div>
       )}
@@ -188,6 +195,10 @@ export default function RexEyesView() {
             alt="Latest frame from Rex's ESP32-S3-CAM eyes"
             className="block w-full h-auto object-contain max-h-[60vh] mx-auto"
           />
+          <p className="bg-slate-950/90 px-3 py-1.5 text-center text-xs text-slate-300">
+            Latest cloud picture · {data?.updated_at || data?.last_seen ? formatAge(data.age_s) : 'age unknown'}
+            {data?.updated_at || data?.last_seen ? ` · ${formatClock(data.updated_at ?? data.last_seen)}` : ''}
+          </p>
         </div>
       )}
 
@@ -204,8 +215,24 @@ export default function RexEyesView() {
         </div>
       )}
 
+      <div className="space-y-1.5">
+        <a
+          href={REX_EYE_LIVE_STREAM_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-orange-500/50 bg-orange-600/80 px-3.5 py-2 text-sm font-bold text-white hover:bg-orange-600 transition-colors"
+        >
+          Open live view (home Wi-Fi)
+          <ExternalLink className="h-4 w-4" />
+        </a>
+        <p className="text-xs text-slate-400">
+          The live view only works when this phone is on the same Wi-Fi as Rex’s camera.
+        </p>
+      </div>
+
       <p className="text-xs text-slate-400">
-        Refreshes every 2 seconds while open. You can also ask Rex “What do you see?” in chat.
+        Refreshes about every 2.5 seconds while open. You can also ask Rex “What do you see?” in chat.
       </p>
     </div>
   );

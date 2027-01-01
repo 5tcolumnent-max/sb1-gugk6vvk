@@ -81,7 +81,7 @@ export default function RexMediaInset({
   if (view === 'expanded' && item && item.playable) {
     return (
       <div
-        className="absolute right-3 top-3 z-20 w-[min(78vw,400px)] rounded-xl border-2 border-orange-500/60 bg-slate-900/95 p-3 shadow-xl backdrop-blur-sm"
+        className="relative z-20 w-[min(78vw,400px)] rounded-xl border-2 border-orange-500/60 bg-slate-900/95 p-3 shadow-xl backdrop-blur-sm"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start gap-2">
@@ -123,7 +123,7 @@ export default function RexMediaInset({
       onClick={(e) => { e.stopPropagation(); handleTap(); }}
       aria-label={item ? `Rex's media: ${item.name}. ${faceMediaCaption(item)}` : `Rex's media. ${faceMediaCaption(null)}`}
       title={faceMediaCaption(item)}
-      className="absolute right-3 top-3 z-20 flex w-36 items-center gap-2 rounded-xl border-2 border-orange-500/60 bg-slate-900/85 px-2.5 py-2 text-left shadow-xl backdrop-blur-sm transition-colors hover:bg-slate-900"
+      className="relative z-20 flex min-h-10 w-36 items-center gap-2 rounded-xl border-2 border-orange-500/60 bg-slate-900/85 px-2.5 py-2 text-left shadow-xl backdrop-blur-sm transition-colors hover:bg-slate-900"
     >
       {item?.kind === 'audio' ? (
         <FileAudio className="h-6 w-6 shrink-0 text-orange-300" />

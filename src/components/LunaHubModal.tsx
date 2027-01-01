@@ -1441,9 +1441,13 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     awaitingRexReply: Boolean(rexKey && !rexCleared[rexKey]),
   });
   const visibleRexNotice = rexNotice && !rexReplyArrived(messages, rexNotice.key) ? rexNotice.text : null;
-  const latestRexCardMsg = [...messages]
-    .reverse()
-    .find((m) => m.speaker === 'Rex' && m.cards && m.cards.length > 0);
+  // Only the latest Rex reply's cards (face-card declutter, Jan 1,
+  // 2027). Searching back for any earlier Rex message that had cards
+  // kept old link cards on the face after newer replies.
+  const latestRexMsg = [...messages].reverse().find((m) => m.speaker === 'Rex');
+  const latestRexCardMsg = latestRexMsg && latestRexMsg.cards && latestRexMsg.cards.length > 0
+    ? latestRexMsg
+    : undefined;
   const showFaceCards = Boolean(
     latestRexCardMsg &&
       latestRexCardMsg.cards &&
@@ -1643,7 +1647,13 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
               <X className="w-6 h-6" />
             </button>
           </div>
-          <div className="relative flex-1 min-h-0">
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            {/* Media chip sits in its own row above the face, in
+                normal flow, so it no longer floats over the face
+                outline (face-card declutter, Jan 1, 2027). */}
+            <div className="flex flex-none justify-end px-3 pb-1">
+              <RexMediaInset onOpenGallery={() => setGalleryOpen(true)} />
+            </div>
             {/* Rex telemetry (Dec 28, 2026): the expanded face view is
                 the face-to-face conversation, so Rex's eye lives here —
                 the same large face as faceMain, the small face as the
@@ -1651,11 +1661,13 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
                 layout swap; the face, the mic emblem inside it, and
                 closeFaceFull are exactly as PR #24 left them. */}
             <RexTelemetry
-              faceMain={<RexFace state={rexState} large micOpen={openMic} onToggleMic={toggleOpenMic} onPress={closeFaceFull} />}
+              faceMain={<RexFace state={rexState} large onPress={closeFaceFull} />}
               faceInset={<RexFace state={rexState} size={64} />}
               onEyeChange={setEyeOpen}
               eyeToggleRef={eyeToggleRef}
               captureFrameRef={captureFrameRef}
+              micOpen={openMic}
+              onToggleMic={toggleOpenMic}
             />
             {/* Rex's media inset (face-card fix batch, Dec 29, 2026):
                 the media display on the face card, eye-style — a
@@ -1667,7 +1679,6 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
                 none of them. It reads the same bank registry the
                 gallery panel reads; the gallery itself still opens
                 from the face menu's lines, unchanged. */}
-            <RexMediaInset onOpenGallery={() => setGalleryOpen(true)} />
           </div>
           {/* The chat box, on the face card where it belongs
               (face-card fix batch, Dec 29, 2026 — moved, not copied:
@@ -1679,7 +1690,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
               emblem, so typing face-to-face with Rex never covers
               any of them. */}
           {showFaceCards && latestRexCardMsg?.cards && (
-            <div className="flex-none max-h-44 overflow-y-auto border-t border-slate-800/80 bg-slate-950/90 px-4 py-2 space-y-1.5">
+            <div className="relative z-10 flex-none max-h-36 overflow-y-auto border-t border-slate-800/80 bg-slate-950/90 px-4 py-2 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold uppercase tracking-wide text-orange-300">
                   From Rex

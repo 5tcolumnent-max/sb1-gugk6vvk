@@ -93,12 +93,19 @@ function FaceSvg({ state, size, fluid = false }: { state: RexFaceState; size?: n
   return (
     <svg
       {...(fluid
-        ? { style: { width: 'min(76vw, 54dvh)', height: 'auto' } }
-        : { width: size, height: size })}
+        ? {
+            // Fit the space the face is actually given (face-card
+            // declutter, Jan 1, 2027). Sizing from the viewport
+            // (min(76vw, 54dvh)) ignored the controls, caption,
+            // FROM REX cards and bottom bars, so on a phone the
+            // face overflowed its box and painted over the EYE pill.
+            className: 'h-full w-auto max-h-full max-w-full',
+            style: { aspectRatio: '1 / 1' },
+          }
+        : { width: size, height: size, className: 'shrink-0' })}
       viewBox="0 0 120 120"
       role="img"
       aria-label={label}
-      className="shrink-0"
     >
       <rect x="3" y="3" width="114" height="114" rx="26" fill={background} stroke={stroke} strokeWidth="2.5" strokeOpacity="0.55" />
       {state === 'listening' && (
@@ -133,7 +140,7 @@ function FaceSvg({ state, size, fluid = false }: { state: RexFaceState; size?: n
 // mic Flip changes here is the same mic the Hub header controls. The
 // click is stopped from bubbling so toggling the mic never also closes
 // the expanded face.
-function MicEmblem({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+export function MicEmblem({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   return (
     <button
       type="button"
@@ -141,7 +148,7 @@ function MicEmblem({ open, onToggle }: { open: boolean; onToggle: () => void }) 
       aria-pressed={open}
       aria-label={open ? 'Open mic is on — tap to turn it off' : 'Open mic is off — tap to turn it on'}
       title={open ? 'Open mic is ON — tap to turn off' : 'Open mic is OFF — tap to turn on'}
-      className={`flex items-center gap-3 rounded-full border-2 px-6 py-3.5 text-base font-bold transition-colors ${open ? 'border-red-400/70 bg-red-500/20 text-red-100' : 'border-orange-500/50 bg-slate-800/80 text-slate-200'}`}
+      className={`flex min-h-11 items-center gap-2 rounded-full border-2 px-4 py-2.5 text-sm font-bold transition-colors ${open ? 'border-red-400/70 bg-red-500/20 text-red-100' : 'border-orange-500/50 bg-slate-800/80 text-slate-200'}`}
     >
       {open ? (
         <>
@@ -166,8 +173,6 @@ export default function RexFace({
   state,
   size = 76,
   large = false,
-  micOpen,
-  onToggleMic,
   onPress,
 }: {
   state: RexFaceState;
@@ -184,24 +189,23 @@ export default function RexFace({
 }) {
   const label = REX_FACE_LABELS[state];
   if (large) {
+    // Face-card declutter (Jan 1, 2027): the expanded face is only
+    // the picture plus the name and status, stacked in normal flow.
+    // The mic emblem moved to RexTelemetry so it can share one row
+    // with the EYE pill, below the name, instead of sitting under a
+    // face that overflowed on top of the eye controls.
     return (
       <div
-        className={`flex h-full w-full flex-col items-center px-6 py-6 ${onPress ? 'cursor-pointer' : ''}`}
+        className={`flex h-full min-h-0 w-full flex-col items-center overflow-hidden px-4 py-2 ${onPress ? 'cursor-pointer' : ''}`}
         onClick={onPress}
       >
-        <div className="flex flex-1 flex-col items-center justify-center gap-5">
+        <div className="flex min-h-0 w-full flex-1 items-center justify-center">
           <FaceSvg state={state} fluid />
-          <div className="text-center">
-            <p className="text-2xl font-bold" style={{ color: soft }}>Rex</p>
-            <p className="mt-1 text-lg text-slate-400" aria-live="polite">{label}</p>
-          </div>
         </div>
-        {onToggleMic && (
-          <div className="flex flex-none flex-col items-center gap-2 pb-2 pt-4">
-            <MicEmblem open={!!micOpen} onToggle={onToggleMic} />
-            <p className="text-xs text-slate-500">Tap Rex&apos;s face to go back</p>
-          </div>
-        )}
+        <div className="flex-none pt-1 text-center">
+          <p className="text-2xl font-bold leading-tight" style={{ color: soft }}>Rex</p>
+          <p className="mt-0.5 text-base text-slate-400 sm:text-lg" aria-live="polite">{label}</p>
+        </div>
       </div>
     );
   }
