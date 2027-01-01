@@ -389,11 +389,45 @@ Deno.serve(async (req: Request): Promise<Response> => {
     ? `Context Rex has in front of him:\n${context}\n\nFlip asks: ${question}`
     : question;
 
+  // Optional pictures/videos Flip attached in Rex's chat (Jan 1, 2027).
+  // Absent for every other request, so existing behavior is unchanged.
+  const chatMediaRaw =
+    body !== null && typeof body === 'object'
+      ? (body as { chatMedia?: unknown }).chatMedia
+      : undefined;
+  const chatMediaParts: { inlineData: { mimeType: string; data: string } }[] = [];
+  let chatMediaHasVideo = false;
+  if (chatMediaRaw !== undefined) {
+    if (!Array.isArray(chatMediaRaw) || chatMediaRaw.length > 6) {
+      return fail('bad_request', '"chatMedia" must be an array of at most 6 items.', 400);
+    }
+    const allowed = new Set(['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm', 'video/quicktime', 'video/3gpp']);
+    let totalChars = 0;
+    for (const item of chatMediaRaw) {
+      const mime = item && typeof item === 'object' ? (item as { mimeType?: unknown }).mimeType : undefined;
+      const rawData = item && typeof item === 'object' ? (item as { data?: unknown }).data : undefined;
+      if (typeof mime !== 'string' || !allowed.has(mime) || typeof rawData !== 'string') {
+        return fail('bad_request', 'Unsupported chat media item.', 400);
+      }
+      const cleaned = rawData.replace(/\s+/g, '');
+      if (cleaned.length < 32 || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)) {
+        return fail('bad_request', 'Chat media data is invalid.', 400);
+      }
+      totalChars += cleaned.length;
+      if (totalChars > 19_000_000) {
+        return fail('bad_request', 'Chat media payload exceeds the size limit.', 400);
+      }
+      if (mime.startsWith('video/')) chatMediaHasVideo = true;
+      chatMediaParts.push({ inlineData: { mimeType: mime, data: cleaned } });
+    }
+  }
+
   const userParts: ({ text: string } | { inlineData: { mimeType: string; data: string } })[] = [
     { text: userText },
     ...imageParts,
+    ...chatMediaParts,
   ];
-  const maxOutputTokens = imageParts.length > 0 ? 550 : 400;
+  const maxOutputTokens = imageParts.length > 0 || chatMediaParts.length > 0 ? 550 : 400;
 
   // The one real call this lane exists to make — with a model
   // chain (added Dec 28, 2026, after Flip's first Hub questions

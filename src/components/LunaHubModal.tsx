@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Heart, Maximize2, Mic, Minimize2, Moon, Phone, Volume2, X } from 'lucide-react';
+import { ArrowLeft, Camera, Heart, Maximize2, Mic, Minimize2, Moon, Paperclip, Phone, Volume2, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import {
   HUB_FETCH_LIMIT,
@@ -29,6 +29,19 @@ import { REX_FACE_COLORS } from '../lib/rexFace';
 import { parseRexCards, type RexCard } from '../lib/rexCards';
 import RexCardView from './RexCard';
 import { linkifyChatText } from '../lib/rexLinks';
+import RexChatMedia from './RexChatMedia';
+import {
+  CHAT_MEDIA_ACCEPT,
+  MAX_ATTACHMENTS,
+  appendChatMedia,
+  checkAttachment,
+  kindOfFile,
+  parseChatMedia,
+  removeChatMediaObjects,
+  uploadChatAttachment,
+  uploadErrorMessage,
+  type ChatMediaItem,
+} from '../lib/rexChatMedia';
 
 const LUNA_LANES = [
   { name: 'Flip', detail: 'Owner. Reads every lane.', initial: 'F', badge: 'bg-zinc-700 text-white border-zinc-400', icon: null, active: false },
@@ -95,7 +108,7 @@ const LANE_AVATARS: Record<string, { src: string; path: string; position: string
   Gemini: { src: assetUrl('assets/luna-team-banner.webp'), path: 'assets/luna-team-banner.webp', position: '97% 50%' },
 };
 
-type HubMessage = { speaker: string; text: string; to?: string; id?: string; createdAt?: string; localId?: string; cards?: RexCard[] };
+type HubMessage = { speaker: string; text: string; to?: string; id?: string; createdAt?: string; localId?: string; cards?: RexCard[]; media?: ChatMediaItem[] };
 
 // Rex's face stops "thinking" when his reply arrives, or when the request
 // fails or reaches the 25-second limit. A local key ties the pending line
@@ -138,12 +151,24 @@ function hubLaneFromTitle(title: string): string {
 
 function hubRowToMessage(row: HubRow): HubMessage {
   const lane = hubLaneFromTitle(row.title);
-  if (row.author === 'flip') return { speaker: 'Flip', text: row.body, to: lane, id: row.id, createdAt: row.created_at };
+  if (row.author === 'flip') {
+    // Pictures/videos attached in Rex's chat (Jan 1, 2027) ride in a
+    // trailing rex-media block; show the words only, render the files.
+    const attached = parseChatMedia(row.body);
+    return {
+      speaker: 'Flip',
+      text: attached.media.length ? attached.text : row.body,
+      to: lane,
+      id: row.id,
+      createdAt: row.created_at,
+      ...(attached.media.length ? { media: attached.media } : {}),
+    };
+  }
   if (row.author === 'nori' || (row.note_key ?? '').startsWith('hub:nori-reply:')) {
     return { speaker: 'Nori', text: row.body, id: row.id, createdAt: row.created_at };
   }
   if (lane === 'Rex') {
-    const parsed = parseRexCards(row.body);
+    const parsed = parseRexCards(parseChatMedia(row.body).text);
     return {
       speaker: 'Rex',
       text: parsed.text || row.body,
@@ -214,6 +239,8 @@ async function postHubMessage(lane: string, text: string): Promise<{ ok: boolean
 // visible message says Gemini did not answer. The function itself gives
 // Gemini 20 seconds.
 const GEMINI_CLIENT_TIMEOUT_MS = 25_000;
+// Pictures/videos: rex-gemini may also watch a short video, so allow longer.
+const CHAT_MEDIA_CLIENT_TIMEOUT_MS = 50_000;
 const GEMINI_NO_ANSWER = "Gemini couldn't answer right now. Try again.";
 const REX_NO_ANSWER = "Rex couldn't answer right now. Try again.";
 
@@ -825,9 +852,16 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   // Shared sender for typed lines, spoken lines, and the Teach / What is this?
   // buttons. When sending to Rex and the message is a visual command, captures
   // one unmirrored frame from Rex's eye (never turning the eye on automatically).
-  const sendHubLine = (rawText: string, laneOverride?: string, explicitVision?: VisionIntent): boolean => {
-    const text = rawText.trim();
+  const sendHubLine = (rawText: string, laneOverride?: string, explicitVision?: VisionIntent, media?: ChatMediaItem[]): boolean => {
+    const typed = rawText.trim();
+    const attachedMedia = media && media.length ? media : undefined;
+    const text = typed || (attachedMedia
+      ? (attachedMedia.length === 1
+        ? (attachedMedia[0].kind === 'video' ? '(shared a video)' : '(shared a picture)')
+        : '(shared ' + attachedMedia.length + ' pictures/videos)')
+      : '');
     if (!text) return false;
+    const storedBody = attachedMedia ? appendChatMedia(typed, attachedMedia) : text;
     const lane = laneOverride ?? selected;
     // Step 14: "stop" stops speech only; never cancels active tasks.
     const stopCmd = detectStopCommand(text);
@@ -870,11 +904,11 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     }
 
     setVisionNotice(null);
-    const msg: HubMessage = { speaker: 'Flip', text, to: lane };
+    const msg: HubMessage = { speaker: 'Flip', text, to: lane, ...(attachedMedia ? { media: attachedMedia } : {}) };
     setRexNotice(null);
     if (lane === 'Rex') {
       msg.localId = 'local-rex:' + String(++rexLocalSequence) + ':' + String(Date.now());
-      const cap = visionPayload ? VISION_CLIENT_TIMEOUT_MS : GEMINI_CLIENT_TIMEOUT_MS;
+      const cap = visionPayload ? VISION_CLIENT_TIMEOUT_MS : attachedMedia ? CHAT_MEDIA_CLIENT_TIMEOUT_MS : GEMINI_CLIENT_TIMEOUT_MS;
       rexWaits.set(msg.localId, { deadline: Date.now() + cap, local: true });
       if (frame) {
         const preview = frame.previewUrl;
@@ -886,10 +920,10 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     setMessages((prev) => [...prev, msg]);
     setHubSendError(null);
     if (lane === 'Nori') {
-      void sendToNori(text, msg);
+      void sendToNori(storedBody, msg);
       return true;
     }
-    void postHubMessage(lane, text).then(async (saved) => {
+    void postHubMessage(lane, storedBody).then(async (saved) => {
       if (!saved.ok) {
         pendingRef.current = pendingRef.current.filter((m) => m !== msg);
         setMessages((prev) => prev.filter((m) => m !== msg));
@@ -906,7 +940,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
       }
       pendingRef.current = pendingRef.current.filter((m) => m !== msg);
       noteLunaSideSend(lane);
-      if (lane === 'Rex') void askRex(msg, saved.id, visionPayload);
+      if (lane === 'Rex') void askRex(msg, saved.id, visionPayload, Boolean(attachedMedia));
       const rows = await fetchHubMessages();
       if (rows) setMessages(rows);
       if (lane === 'Gemini') void askGemini(saved.id);
@@ -923,7 +957,94 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   const [holdFragments, setHoldFragments] = useState(false);
   const [heldFragments, setHeldFragments] = useState<string[]>([]);
   const [outboxBanner, setOutboxBanner] = useState<string | null>(null);
+  // ── Pictures and videos in Rex's chat (Jan 1, 2027) ─────────────
+  type PendingAttachment = { id: string; file: File; kind: 'image' | 'video'; preview: string; progress: number };
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [attachUploading, setAttachUploading] = useState(false);
+  const attachInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const attachmentsRef = useRef<PendingAttachment[]>([]);
+  attachmentsRef.current = attachments;
+  useEffect(() => () => { attachmentsRef.current.forEach((a) => URL.revokeObjectURL(a.preview)); }, []);
+
+  const addAttachmentFiles = (list: FileList | null) => {
+    if (!list || !list.length) return;
+    const errors: string[] = [];
+    const next: PendingAttachment[] = [];
+    let room = MAX_ATTACHMENTS - attachmentsRef.current.length;
+    for (const file of Array.from(list)) {
+      const problem = checkAttachment(file);
+      if (problem) { errors.push(problem); continue; }
+      if (room <= 0) { errors.push('You can attach up to ' + MAX_ATTACHMENTS + ' files per message.'); break; }
+      room -= 1;
+      next.push({
+        id: Date.now() + '-' + Math.random().toString(36).slice(2),
+        file,
+        kind: kindOfFile(file) ?? 'image',
+        preview: URL.createObjectURL(file),
+        progress: 0,
+      });
+    }
+    if (next.length) setAttachments((prev) => [...prev, ...next]);
+    setAttachError(errors.length ? errors.join(' ') : null);
+  };
+
+  const removeAttachment = (id: string) => {
+    setAttachments((prev) => {
+      const gone = prev.find((a) => a.id === id);
+      if (gone) URL.revokeObjectURL(gone.preview);
+      return prev.filter((a) => a.id !== id);
+    });
+  };
+
+  const sendWithAttachments = async () => {
+    if (attachUploading) return;
+    const chosen = attachmentsRef.current;
+    if (!chosen.length) return;
+    if (selected !== 'Rex') {
+      setAttachError('Pictures and videos go to Rex. Pick Rex above, then send.');
+      return;
+    }
+    if (holdFragments) {
+      setAttachError('Turn off Hold to send pictures or videos.');
+      return;
+    }
+    setAttachUploading(true);
+    setAttachError(null);
+    const uploaded: ChatMediaItem[] = [];
+    try {
+      for (const a of chosen) {
+        try {
+          const item = await uploadChatAttachment(a.file, (f) => {
+            setAttachments((prev) => prev.map((x) => (x.id === a.id ? { ...x, progress: f } : x)));
+          });
+          uploaded.push(item);
+        } catch (err) {
+          throw new Error(uploadErrorMessage(err, a.file.name));
+        }
+      }
+    } catch (err) {
+      void removeChatMediaObjects(uploaded.flatMap((m) => [m.path, m.analysis ?? '', m.poster ?? '']));
+      setAttachError(err instanceof Error ? err.message : 'Upload failed. Please try again.');
+      setAttachments((prev) => prev.map((x) => ({ ...x, progress: 0 })));
+      setAttachUploading(false);
+      return;
+    }
+    const ok = sendHubLine(draft, 'Rex', undefined, uploaded);
+    setAttachUploading(false);
+    if (ok) {
+      chosen.forEach((a) => URL.revokeObjectURL(a.preview));
+      setAttachments([]);
+      setDraft('');
+    }
+  };
+
   const sendTypedLine = () => {
+    if (attachmentsRef.current.length) {
+      void sendWithAttachments();
+      return;
+    }
     const text = draft.trim();
     if (!text) return;
     if (holdFragments) {
@@ -1043,12 +1164,12 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
   // happens — reply, listener reply, error, or the 25-second cap — the face
   // stops showing "thinking". A later reply from rex_listener.py still
   // arrives through the normal poll.
-  const askRex = async (msg: HubMessage, rowId: string | null, vision?: VisionInvokePayload) => {
+  const askRex = async (msg: HubMessage, rowId: string | null, vision?: VisionInvokePayload, hasMedia?: boolean) => {
     const key = rexWaitKey(msg);
     let timer: number | undefined;
     try {
       if (!rowId) throw new Error('missing row id');
-      const defaultCap = vision ? VISION_CLIENT_TIMEOUT_MS : GEMINI_CLIENT_TIMEOUT_MS;
+      const defaultCap = vision ? VISION_CLIENT_TIMEOUT_MS : hasMedia ? CHAT_MEDIA_CLIENT_TIMEOUT_MS : GEMINI_CLIENT_TIMEOUT_MS;
       const deadline = rexWaits.get(key)?.deadline ?? Date.now() + defaultCap;
       const timeout = new Promise<'timeout'>((resolve) => {
         timer = window.setTimeout(() => resolve('timeout'), Math.max(0, deadline - Date.now()));
@@ -1335,6 +1456,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
                       className="mb-1.5 block h-20 w-20 rounded-lg border border-orange-500/40 object-cover"
                     />
                   )}
+                  {msg.media && msg.media.length > 0 && <RexChatMedia items={msg.media} large={lg} />}
                   {linkifyChatText(msg.text)}
                   {msg.to && <span className="ml-2 text-xs opacity-60">to {msg.to}</span>}
                   {speakable && <Volume2 className={`${lg ? 'h-4 w-4' : 'h-3.5 w-3.5'} ml-2 inline opacity-60`} />}
@@ -1827,10 +1949,85 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
                   </div>
                 </div>
               )}
+              {(attachments.length > 0 || attachError) && (
+                <div className="rounded-xl border border-orange-500/30 bg-slate-900/70 p-2 space-y-1.5">
+                  {attachments.length > 0 && (
+                    <div className="flex flex-wrap gap-2">
+                      {attachments.map((a) => (
+                        <div key={a.id} className="relative h-16 w-16 overflow-hidden rounded-lg border border-slate-600 bg-black">
+                          {a.kind === 'video' ? (
+                            <video src={a.preview} muted playsInline preload="metadata" className="h-full w-full object-cover" />
+                          ) : (
+                            <img src={a.preview} alt={a.file.name} className="h-full w-full object-cover" />
+                          )}
+                          {a.kind === 'video' && <span className="absolute bottom-0.5 left-0.5 rounded bg-black/70 px-1 text-[9px] text-white">video</span>}
+                          {attachUploading && (
+                            <div className="absolute inset-x-0 bottom-0 h-1.5 bg-slate-800">
+                              <div className="h-full bg-sky-400 transition-all" style={{ width: Math.round(a.progress * 100) + '%' }} />
+                            </div>
+                          )}
+                          {!attachUploading && (
+                            <button
+                              type="button"
+                              onClick={() => removeAttachment(a.id)}
+                              aria-label={'Remove ' + a.file.name}
+                              className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/75 text-xs font-bold text-white"
+                            >
+                              ×
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {attachUploading && (
+                    <p className="text-[11px] text-sky-200">
+                      Uploading… {Math.round((attachments.reduce((s, a) => s + a.progress, 0) / Math.max(1, attachments.length)) * 100)}%
+                    </p>
+                  )}
+                  {attachError && <p className="text-[11px] text-red-300">{attachError}</p>}
+                </div>
+              )}
               <form
                 onSubmit={(e) => { e.preventDefault(); sendTypedLine(); }}
                 className="flex flex-1 items-center gap-2"
               >
+                <input
+                  ref={attachInputRef}
+                  type="file"
+                  accept={CHAT_MEDIA_ACCEPT}
+                  multiple
+                  className="hidden"
+                  onChange={(e) => { addAttachmentFiles(e.target.files); e.target.value = ''; }}
+                />
+                <input
+                  ref={cameraInputRef}
+                  type="file"
+                  accept={CHAT_MEDIA_ACCEPT}
+                  capture="environment"
+                  className="hidden"
+                  onChange={(e) => { addAttachmentFiles(e.target.files); e.target.value = ''; }}
+                />
+                <button
+                  type="button"
+                  onClick={() => attachInputRef.current?.click()}
+                  disabled={attachUploading}
+                  title="Attach pictures or videos for Rex"
+                  aria-label="Attach pictures or videos for Rex"
+                  className="shrink-0 rounded-xl border border-slate-700/60 bg-slate-800 px-2.5 py-2 text-slate-300 hover:text-white disabled:opacity-50"
+                >
+                  <Paperclip className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => cameraInputRef.current?.click()}
+                  disabled={attachUploading}
+                  title="Take a picture or video with the camera"
+                  aria-label="Take a picture or video with the camera"
+                  className="shrink-0 rounded-xl border border-slate-700/60 bg-slate-800 px-2.5 py-2 text-slate-300 hover:text-white disabled:opacity-50 sm:hidden"
+                >
+                  <Camera className="h-4 w-4" />
+                </button>
                 <button
                   type="button"
                   onClick={() => setHoldFragments((v) => !v)}
@@ -1850,7 +2047,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
                   aria-label={`Type a message to ${selected}`}
                   className="flex-1 min-w-0 rounded-xl bg-slate-800 border border-slate-700/60 px-3.5 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-500/50"
                 />
-                <button type="submit" className="px-4 py-2 rounded-xl bg-sky-600/80 border border-sky-500/40 text-sm font-bold text-white hover:bg-sky-600 transition-colors">
+                <button type="submit" disabled={attachUploading} className="px-4 py-2 rounded-xl bg-sky-600/80 border border-sky-500/40 text-sm font-bold text-white hover:bg-sky-600 transition-colors disabled:opacity-50">
                   {holdFragments ? 'Add' : 'Send'}
                 </button>
               </form>

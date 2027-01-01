@@ -230,8 +230,75 @@ type RexCard =
 
 const REX_CARD_BLOCK_RE = /\`\`\`rex-card\b[\s\S]*?\`\`\`/gi;
 
+// Pictures/videos Flip attaches in Rex's chat (Jan 1, 2027) ride at the end
+// of his message body in a fenced rex-media block. Strip it from text Rex
+// reads as words; the files themselves are loaded separately below.
+const REX_MEDIA_FENCE = String.fromCharCode(96, 96, 96);
+const REX_MEDIA_BLOCK_RE = new RegExp(REX_MEDIA_FENCE + 'rex-media\\s*\\n([\\s\\S]*?)\\n?' + REX_MEDIA_FENCE, 'g');
+const CHAT_MEDIA_OWNER = '94bf1d74-5259-4080-b764-524b28a53f10';
+const CHAT_MEDIA_PATH_RE = new RegExp('^' + CHAT_MEDIA_OWNER + '/[A-Za-z0-9._-]{1,120}$');
+type ChatMediaItem = { kind: 'image' | 'video'; path: string; mime: string; name: string; size: number; analysis?: string; poster?: string };
+
+async function downloadChatMediaObject(
+  supabaseUrl: string,
+  headers: Record<string, string>,
+  path: string,
+  maxBytes: number,
+): Promise<Uint8Array | null> {
+  try {
+    const res = await fetch(supabaseUrl + '/storage/v1/object/rex-chat-media/' + path.split('/').map(encodeURIComponent).join('/'), {
+      headers,
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!res.ok) return null;
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.length < 16 || bytes.length > maxBytes) return null;
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+function stripChatMedia(text: string): string {
+  if (!text || !text.includes(REX_MEDIA_FENCE + 'rex-media')) return text ?? '';
+  return text.replace(REX_MEDIA_BLOCK_RE, '').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+function parseChatMediaItems(text: string): ChatMediaItem[] {
+  if (!text || !text.includes(REX_MEDIA_FENCE + 'rex-media')) return [];
+  const items: ChatMediaItem[] = [];
+  const owned = (v: unknown): v is string => typeof v === 'string' && CHAT_MEDIA_PATH_RE.test(v) && !v.includes('..');
+  REX_MEDIA_BLOCK_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = REX_MEDIA_BLOCK_RE.exec(text)) !== null) {
+    try {
+      const parsed = JSON.parse((m[1] ?? '').trim()) as { items?: unknown };
+      if (!Array.isArray(parsed?.items)) continue;
+      for (const raw of parsed.items) {
+        if (!raw || typeof raw !== 'object') continue;
+        const o = raw as Record<string, unknown>;
+        if ((o.kind !== 'image' && o.kind !== 'video') || !owned(o.path)) continue;
+        const item: ChatMediaItem = {
+          kind: o.kind,
+          path: o.path,
+          mime: typeof o.mime === 'string' ? o.mime : '',
+          name: typeof o.name === 'string' ? o.name.slice(0, 160) : '',
+          size: typeof o.size === 'number' ? o.size : 0,
+        };
+        if (owned(o.analysis)) item.analysis = o.analysis;
+        if (owned(o.poster)) item.poster = o.poster;
+        if (items.length < 6) items.push(item);
+      }
+    } catch {
+      // ignore malformed block
+    }
+  }
+  REX_MEDIA_BLOCK_RE.lastIndex = 0;
+  return items;
+}
+
 function stripRexCards(text: string): string {
-  return (text ?? '').replace(REX_CARD_BLOCK_RE, '').replace(/\n{3,}/g, '\n\n').trim();
+  return stripChatMedia(text ?? '').replace(REX_CARD_BLOCK_RE, '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 function appendRexCard(text: string, card: RexCard): string {
@@ -530,6 +597,15 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
   const rows = (await rowRes.json()) as BridgeRow[];
   if (!rows.length) return jsonResponse({ ok: false, error: 'row_not_found' }, 404);
   const message = rows[0];
+  // Chat attachments (Jan 1, 2027): remember them, then let every later
+  // step read Flip's words without the rex-media block.
+  const chatMediaItems: ChatMediaItem[] = message.title === REX_TITLE ? parseChatMediaItems(message.body ?? '') : [];
+  if (chatMediaItems.length) {
+    const words = stripChatMedia(message.body ?? '');
+    message.body = words || (chatMediaItems.length === 1
+      ? (chatMediaItems[0].kind === 'video' ? '(Flip shared a video.)' : '(Flip shared a picture.)')
+      : '(Flip shared ' + chatMediaItems.length + ' pictures/videos.)');
+  }
 
   // Only Flip's own lines in the Gemini or Rex lane. Anything else (Linda,
   // Luna, Moon, Nori, the Bank, or replies themselves) is left alone.
@@ -1316,7 +1392,7 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
                 if (prev.ok) {
                   const prevRows = (await prev.json()) as { body: string }[];
                   const previousText = prevRows
-                  .map((r) => compact(r.body ?? ''))
+                  .map((r) => compact(stripChatMedia(r.body ?? '')))
                   .find((b) => b && !/^(?:rex[\s,]+)?over[\s.!?,]*$/i.test(b));
                 if (previousText) query = previousText.slice(0, 200) + ' ' + query;
                 }
@@ -1556,7 +1632,7 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
         for (const i of [...picked].sort((a, b) => a - b)) {
           const r = rows[i];
           if (typeof r.body === 'string' && r.body.trim()) {
-            kept.push('Flip (' + r.created_at.slice(0, 16).replace('T', ' ') + ' UTC): ' + compact(r.body).slice(0, 400));
+            kept.push('Flip (' + r.created_at.slice(0, 16).replace('T', ' ') + ' UTC): ' + compact(stripChatMedia(r.body)).slice(0, 400));
           }
         }
       } catch { /* optional */ }
@@ -1765,6 +1841,7 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
     question: string,
     context: string,
     images?: { mimeType: string; data: string }[],
+    chatMedia?: { mimeType: string; data: string }[],
   ): Promise<void> => {
     const budget = visionMode ? REX_VISION_SERVER_BUDGET_MS : REX_SERVER_BUDGET_MS;
     const maxCall = visionMode ? REX_VISION_ENGINE_TIMEOUT_MS : REX_ENGINE_TIMEOUT_MS;
@@ -1789,6 +1866,7 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
           context,
         };
         if (images && images.length) enginePayload.images = images;
+        if (chatMedia && chatMedia.length) enginePayload.chatMedia = chatMedia;
         const res = await fetch(supabaseUrl + '/functions/v1/rex-engine', {
           method: 'POST',
           headers: {
@@ -1824,6 +1902,58 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
   };
 
   let visionResult: Record<string, unknown> | undefined;
+  // Load Flip's chat attachments from the private rex-chat-media bucket so
+  // Rex can look at them (Jan 1, 2027). Pictures go as a JPEG copy; a short
+  // video (up to 12 MB, mp4/webm/mov/3gp) goes whole so Rex can watch it;
+  // a bigger or unsupported video goes as its first frame plus a note.
+  const loadChatMediaForRex = async (
+    items: ChatMediaItem[],
+  ): Promise<{ parts: { mimeType: string; data: string }[]; note: string }> => {
+    const parts: { mimeType: string; data: string }[] = [];
+    const notes: string[] = [];
+    const videoMimes = new Set(['video/mp4', 'video/webm', 'video/quicktime', 'video/3gpp']);
+    let videoBudget = 12 * 1024 * 1024;
+    let n = 0;
+    for (const item of items) {
+      n += 1;
+      const label = item.name ? ' "' + item.name + '"' : '';
+      if (item.kind === 'image') {
+        const src = item.analysis ?? (item.mime === 'image/jpeg' || item.mime === 'image/png' || item.mime === 'image/webp' ? item.path : '');
+        const bytes = src ? await downloadChatMediaObject(supabaseUrl, storageHeaders, src, 4 * 1024 * 1024) : null;
+        if (bytes) {
+          const mime = src === item.path && item.mime !== 'image/jpeg' ? item.mime : 'image/jpeg';
+          parts.push({ mimeType: mime, data: bytesToBase64(bytes) });
+          notes.push('Attachment ' + n + ' is a picture' + label + ' Flip sent in the chat (attached image ' + parts.length + ').');
+        } else {
+          notes.push('Attachment ' + n + ' is a picture' + label + ' Flip sent, but it could not be opened; say so honestly.');
+        }
+        continue;
+      }
+      let sentVideo = false;
+      if (videoMimes.has(item.mime) && item.size > 0 && item.size <= videoBudget) {
+        const bytes = await downloadChatMediaObject(supabaseUrl, storageHeaders, item.path, 12 * 1024 * 1024);
+        if (bytes && bytes.length <= videoBudget) {
+          videoBudget -= bytes.length;
+          parts.push({ mimeType: item.mime, data: bytesToBase64(bytes) });
+          sentVideo = true;
+          notes.push('Attachment ' + n + ' is a video' + label + ' Flip sent in the chat (attached video ' + parts.length + '). Watch it, including any speech or sounds, and answer about it.');
+        }
+      }
+      if (!sentVideo) {
+        const frame = item.poster ? await downloadChatMediaObject(supabaseUrl, storageHeaders, item.poster, 4 * 1024 * 1024) : null;
+        if (frame) {
+          parts.push({ mimeType: 'image/jpeg', data: bytesToBase64(frame) });
+          notes.push('Attachment ' + n + ' is a video' + label + ' Flip shared in the chat. The video itself was not sent to you; attached image ' + parts.length + ' is a frame from its start. Describe that frame and say plainly that you could see a frame from the video, not the whole video.');
+        } else {
+          notes.push('Attachment ' + n + ' is a video' + label + ' Flip shared in the chat. You could not see it; say so honestly and ask what he wants to tell you about it.');
+        }
+      }
+    }
+    const note = '[Flip attached ' + items.length + ' file' + (items.length === 1 ? '' : 's') + ' to this chat message. ' +
+      notes.join(' ') + ' These files come from Flip\'s phone or computer, not from your eye camera. Look at them and answer what Flip asks; if he wrote nothing, describe what you see. Do not add links unless he asked for links.]';
+    return { parts, note };
+  };
+
   const storageHeaders: Record<string, string> = {
     apikey: serviceKey,
     ...(serviceKey.startsWith('sb_') ? {} : { Authorization: `Bearer ${serviceKey}` }),
@@ -2090,6 +2220,23 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
         const over = /\bOver\.\s*$/.test(trimmed);
         const core = over ? trimmed.replace(/\s*Over\.\s*$/, '') : trimmed;
         answer = core + ' (Eye camera frame from ' + eyeFreshStamp + '.)' + (over ? ' Over.' : '');
+      }
+    } else if (chatMediaItems.length && userId === FLIP_USER_ID) {
+      // Pictures and videos Flip attached in the chat (Jan 1, 2027).
+      const loaded = await loadChatMediaForRex(chatMediaItems);
+      const q = (message.body ?? '').trim().slice(0, 1800);
+      await callRexEngine(q + '\n\n' + loaded.note, effectiveContext, undefined, loaded.parts);
+      if (failure && loaded.parts.length) {
+        // Retry once with only the still pictures/frames, in case a video could not be processed.
+        const stills = loaded.parts.filter((p) => p.mimeType.startsWith('image/'));
+        if (stills.length && stills.length !== loaded.parts.length) {
+          failure = '';
+          await callRexEngine(q + '\n\n' + loaded.note + ' (The video itself could not be processed; the attached image is a frame from it.)', effectiveContext, undefined, stills);
+        }
+      }
+      if (failure) {
+        answer = "Flip, I got what you sent, but I couldn't look at it just now. Try sending it again. Over.";
+        failure = '';
       }
     } else     await callRexEngine((message.body ?? '').trim().slice(0, 2000), effectiveContext, liveEyeImages);
     if (failure) console.error('rex answer failed', failure);
