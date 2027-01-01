@@ -476,7 +476,7 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
   const serviceKey =
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? Deno.env.get('REX_SERVICE_ROLE_KEY') ?? '';
+    Deno.env.get('REX_BACKEND_KEY') ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? Deno.env.get('REX_SERVICE_ROLE_KEY') ?? '';
   if (!supabaseUrl || !serviceKey) {
     return jsonResponse({ ok: false, error: 'server_not_configured' }, 503);
   }

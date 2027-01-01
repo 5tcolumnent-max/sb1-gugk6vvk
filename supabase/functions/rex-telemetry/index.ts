@@ -192,8 +192,8 @@ async function maybeNotifyCritical(
     const pushRes = await fetch(`${supabaseUrl}/functions/v1/rex-notify`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${serviceKey}`,
-        apikey: serviceKey,
+        Authorization: `Bearer ${notifyKey}`,
+        apikey: notifyKey,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -613,7 +613,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   const supabaseUrl = (Deno.env.get('SUPABASE_URL') ?? '').replace(/\/+$/, '');
   const serviceKey =
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ??
+    Deno.env.get('REX_BACKEND_KEY') ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ??
     Deno.env.get('REX_SERVICE_ROLE_KEY') ??
     '';
   const publishableKey =
@@ -625,6 +625,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ ok: false, error: 'server_misconfigured' }, 500);
   }
 
+  const notifyKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? serviceKey;
   const serviceHeaders: Record<string, string> = {
     apikey: serviceKey,
     ...(serviceKey.startsWith('sb_') ? {} : { Authorization: `Bearer ${serviceKey}` }),

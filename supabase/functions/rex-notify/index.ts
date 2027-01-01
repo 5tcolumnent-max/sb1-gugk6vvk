@@ -91,7 +91,8 @@ Deno.serve(async (req: Request) => {
   }
   const srvKeyA = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
   const srvKeyB = Deno.env.get('REX_SERVICE_ROLE_KEY') ?? '';
-  const isServiceCaller = Boolean((srvKeyA && token === srvKeyA) || (srvKeyB && token === srvKeyB));
+  const srvKeyC = Deno.env.get('REX_BACKEND_KEY') ?? '';
+  const isServiceCaller = Boolean((srvKeyA && token === srvKeyA) || (srvKeyB && token === srvKeyB) || (srvKeyC && token === srvKeyC));
   if (!isServiceCaller) {
     try {
       const supabase = createClient(authUrl, authKey, {
@@ -110,7 +111,7 @@ Deno.serve(async (req: Request) => {
   const vapidPublicKey = Deno.env.get('VAPID_PUBLIC_KEY') ?? '';
   const vapidSubject = Deno.env.get('VAPID_SUBJECT') ?? '';
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+  const serviceRoleKey = Deno.env.get('REX_BACKEND_KEY') ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
   if (!vapidPrivateKey || !vapidPublicKey || !vapidSubject || !supabaseUrl || !serviceRoleKey) {
     return jsonResponse({ ok: false, error: 'lane_not_configured' }, 503);
   }
