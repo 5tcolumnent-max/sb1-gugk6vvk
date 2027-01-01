@@ -1,0 +1,530 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Cpu,
+  Eye,
+  KeyRound,
+  RefreshCw,
+  Wifi,
+} from 'lucide-react';
+import { supabase } from '../lib/supabase';
+
+interface BoardSummary {
+  board_id: string;
+  name: string;
+  role: string;
+  hardware: string | null;
+  firmware_version: string | null;
+  last_seen: string | null;
+  online: boolean;
+  has_own_key: boolean;
+  key_rotated_at: string | null;
+}
+
+interface TelemetryPoint {
+  id: number;
+  board_id: string;
+  ts: string;
+  source: string;
+  rssi: number | null;
+  uptime_s: number | null;
+  free_heap: number | null;
+  temp_c: number | null;
+  fps: number | null;
+  upload_ok: number | null;
+  upload_fail: number | null;
+  voltage_v: number | null;
+  current_ma: number | null;
+}
+
+interface AlertItem {
+  id: number;
+  board_id: string;
+  rule: string;
+  severity: 'info' | 'warning' | 'critical';
+  message: string;
+  value: number | null;
+  threshold: number | null;
+  status: 'open' | 'acknowledged' | 'resolved';
+  created_at: string;
+  updated_at: string;
+  acknowledged_at: string | null;
+  resolved_at: string | null;
+}
+
+interface EyesTile {
+  device_id: string;
+  online: boolean;
+  age_s: number | null;
+  updated_at?: string | null;
+  rssi?: number | null;
+  frame_count?: number;
+  camera_sensor?: string | null;
+}
+
+interface SnapshotResponse {
+  ok: boolean;
+  generated_at: string;
+  boards: BoardSummary[];
+  telemetry_by_board: Record<string, TelemetryPoint[]>;
+  alerts: AlertItem[];
+  eyes: EyesTile;
+}
+
+const POLL_MS = 15_000;
+
+function formatAge(iso: string | null | undefined): string {
+  if (!iso) return 'Never seen';
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return 'Unknown';
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 5) return 'just now';
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
+
+function formatUptime(s: number | null | undefined): string {
+  if (s == null) return '—';
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${s % 60}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h ${m % 60}m`;
+}
+
+function Sparkline({
+  values,
+  color = '#f97316',
+  label,
+  unit = '',
+}: {
+  values: number[];
+  color?: string;
+  label: string;
+  unit?: string;
+}) {
+  if (values.length < 2) return null;
+  const w = 112;
+  const h = 28;
+  const pad = 3;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = max - min || 1;
+  const pts = values
+    .map((v, idx) => {
+      const x = pad + (idx / (values.length - 1)) * (w - pad * 2);
+      const y = h - pad - ((v - min) / span) * (h - pad * 2);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+  const latest = values[values.length - 1];
+  return (
+    <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-1.5">
+      <div className="min-w-0">
+        <div className="text-[10px] uppercase tracking-wider text-slate-400">{label}</div>
+        <div className="text-xs font-bold text-slate-100">
+          {Number.isInteger(latest) ? latest : latest.toFixed(1)}
+          {unit}
+        </div>
+      </div>
+      <svg
+        width={w}
+        height={h}
+        viewBox={`0 0 ${w} ${h}`}
+        aria-label={`${label} trend`}
+        className="shrink-0 overflow-visible"
+      >
+        <polyline
+          fill="none"
+          stroke={color}
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          points={pts}
+        />
+      </svg>
+    </div>
+  );
+}
+
+export default function RexCommandCenter({
+  onOpenEyes,
+}: {
+  onOpenEyes: () => void;
+}) {
+  const [snap, setSnap] = useState<SnapshotResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [busyAlertId, setBusyAlertId] = useState<number | null>(null);
+  const [showResolved, setShowResolved] = useState(false);
+  const mountedRef = useRef(true);
+
+  const loadSnapshot = useCallback(async () => {
+    try {
+      const { data: sessData } = await supabase.auth.getSession();
+      const token = sessData.session?.access_token;
+      if (!token) {
+        if (mountedRef.current) {
+          setErrorMsg('Sign in as Flip to open Rex’s Command Center.');
+          setLoading(false);
+        }
+        return;
+      }
+      const baseUrl = String(import.meta.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
+      const anonKey = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '');
+      const res = await fetch(`${baseUrl}/functions/v1/rex-telemetry`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          apikey: anonKey,
+        },
+        cache: 'no-store',
+      });
+      if (!mountedRef.current) return;
+      if (res.status === 401 || res.status === 403) {
+        setErrorMsg('Only Flip’s signed-in account can read the Command Center.');
+        setLoading(false);
+        return;
+      }
+      if (!res.ok) {
+        setErrorMsg(`Could not load Command Center (HTTP ${res.status}).`);
+        setLoading(false);
+        return;
+      }
+      const json = (await res.json()) as SnapshotResponse;
+      setSnap(json);
+      setErrorMsg(null);
+      setLoading(false);
+    } catch {
+      if (mountedRef.current) {
+        setErrorMsg('Network error loading Command Center.');
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void loadSnapshot();
+    const timer = window.setInterval(() => void loadSnapshot(), POLL_MS);
+    return () => {
+      mountedRef.current = false;
+      window.clearInterval(timer);
+    };
+  }, [loadSnapshot]);
+
+  const updateAlert = async (alertId: number, action: 'acknowledge' | 'resolve') => {
+    setBusyAlertId(alertId);
+    try {
+      const { data: sessData } = await supabase.auth.getSession();
+      const token = sessData.session?.access_token;
+      if (!token) return;
+      const baseUrl = String(import.meta.env.VITE_SUPABASE_URL || '').replace(/\/+$/, '');
+      const anonKey = String(import.meta.env.VITE_SUPABASE_ANON_KEY || '');
+      const res = await fetch(`${baseUrl}/functions/v1/rex-telemetry`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          apikey: anonKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ alert_id: alertId, action }),
+      });
+      if (res.ok) {
+        await loadSnapshot();
+      }
+    } finally {
+      if (mountedRef.current) setBusyAlertId(null);
+    }
+  };
+
+  if (loading && !snap) {
+    return (
+      <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-sm text-slate-300">
+        Loading Rex’s Command Center…
+      </div>
+    );
+  }
+
+  if (errorMsg && !snap) {
+    return (
+      <div className="space-y-3 rounded-xl border border-red-700/50 bg-red-950/30 p-4 text-sm text-red-200">
+        <p>{errorMsg}</p>
+        <button
+          type="button"
+          onClick={() => void loadSnapshot()}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-orange-500/40 bg-orange-500/15 px-3 py-1.5 text-xs font-bold text-orange-200"
+        >
+          <RefreshCw className="h-3.5 w-3.5" />
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  const boards = snap?.boards ?? [];
+  const telByBoard = snap?.telemetry_by_board ?? {};
+  const allAlerts = snap?.alerts ?? [];
+  const activeAlerts = allAlerts.filter((a) => a.status !== 'resolved');
+  const resolvedAlerts = allAlerts.filter((a) => a.status === 'resolved');
+  const onlineCount = boards.filter((b) => b.online).length;
+  const eyes = snap?.eyes;
+
+  return (
+    <div className="space-y-4">
+      {/* Header summary strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-orange-500/30 bg-slate-950/70 px-3.5 py-2.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <Activity className="h-4 w-4 shrink-0 text-orange-400" />
+          <div className="text-xs text-slate-200">
+            <span className="font-bold text-orange-200">{onlineCount}/{boards.length}</span> boards online
+            <span className="mx-1.5 text-slate-600">·</span>
+            <span className={activeAlerts.length > 0 ? 'font-bold text-amber-300' : 'text-slate-400'}>
+              {activeAlerts.length} open {activeAlerts.length === 1 ? 'alert' : 'alerts'}
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => void loadSnapshot()}
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:border-orange-500/50 hover:text-orange-200"
+        >
+          <RefreshCw className="h-3 w-3" />
+          Sync
+        </button>
+      </div>
+
+      {/* Eye-status tile linking to Eyes tab */}
+      <button
+        type="button"
+        onClick={onOpenEyes}
+        className="flex w-full items-center justify-between gap-3 rounded-xl border border-orange-500/40 bg-orange-500/10 px-3.5 py-3 text-left transition-colors hover:bg-orange-500/15"
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-orange-500/40 bg-slate-900 text-orange-300">
+            <Eye className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-white">Rex Eyes</span>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  eyes?.online
+                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                    : 'bg-slate-800 text-slate-400 border border-slate-700'
+                }`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${eyes?.online ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+                {eyes?.online ? 'ONLINE' : 'OFFLINE'}
+              </span>
+            </div>
+            <div className="truncate text-xs text-slate-300">
+              {eyes?.updated_at
+                ? `Last frame ${formatAge(eyes.updated_at)} · ${eyes.frame_count ?? 0} frames`
+                : 'No cloud frames yet'}
+            </div>
+          </div>
+        </div>
+        <span className="shrink-0 text-xs font-bold text-orange-300">Open Eyes →</span>
+      </button>
+
+      {/* Open alerts */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-orange-300">
+            Alerts ({activeAlerts.length})
+          </h3>
+          {resolvedAlerts.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowResolved((v) => !v)}
+              className="text-xs text-slate-400 hover:text-slate-200"
+            >
+              {showResolved ? 'Hide resolved' : `Show ${resolvedAlerts.length} resolved`}
+            </button>
+          )}
+        </div>
+
+        {activeAlerts.length === 0 ? (
+          <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/50 px-3.5 py-2.5 text-xs text-slate-400">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            No open board alerts.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {activeAlerts.map((a) => {
+              const isCrit = a.severity === 'critical';
+              const busy = busyAlertId === a.id;
+              return (
+                <div
+                  key={a.id}
+                  className={`rounded-xl border p-3 ${
+                    isCrit
+                      ? 'border-red-500/50 bg-red-950/30'
+                      : 'border-amber-500/40 bg-amber-950/20'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <AlertTriangle
+                        className={`mt-0.5 h-4 w-4 shrink-0 ${isCrit ? 'text-red-400' : 'text-amber-300'}`}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-white">{a.message}</div>
+                        <div className="mt-0.5 text-[11px] text-slate-400">
+                          {a.board_id} · {a.rule} · {formatAge(a.created_at)}
+                          {a.status === 'acknowledged' ? ' · Acknowledged' : ''}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {a.status === 'open' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void updateAlert(a.id, 'acknowledge')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-orange-500/50 bg-orange-500/15 px-2.5 py-1 text-xs font-bold text-orange-200 disabled:opacity-50"
+                      >
+                        <Check className="h-3 w-3" />
+                        Acknowledge
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void updateAlert(a.id, 'resolve')}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-600 bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-200 disabled:opacity-50"
+                    >
+                      Resolve
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {showResolved && resolvedAlerts.length > 0 && (
+          <div className="space-y-1.5 pt-1">
+            {resolvedAlerts.slice(0, 10).map((a) => (
+              <div
+                key={a.id}
+                className="rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2 text-xs text-slate-400"
+              >
+                <span className="font-semibold text-slate-300">{a.board_id}</span> — {a.message}{' '}
+                <span className="text-slate-500">({formatAge(a.resolved_at ?? a.updated_at)})</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Boards + telemetry sparklines */}
+      <div className="space-y-2.5">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-orange-300">
+          Boards ({boards.length})
+        </h3>
+        {boards.map((b) => {
+          const pts = telByBoard[b.board_id] ?? [];
+          const latest = pts.length > 0 ? pts[pts.length - 1] : null;
+          const rssiSeries = pts.map((p) => p.rssi).filter((v): v is number => v !== null);
+          const heapSeries = pts
+            .map((p) => (p.free_heap !== null ? Math.round(p.free_heap / 1024) : null))
+            .filter((v): v is number => v !== null);
+
+          return (
+            <div
+              key={b.board_id}
+              className="rounded-xl border border-slate-700/70 bg-slate-950/60 p-3.5 space-y-2.5"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                        b.online ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]' : 'bg-slate-600'
+                      }`}
+                    />
+                    <span className="truncate text-sm font-bold text-white">{b.name}</span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-400">
+                    {b.board_id} · {b.role}
+                    {b.hardware ? ` · ${b.hardware}` : ''}
+                  </div>
+                </div>
+                <div className="shrink-0 text-right">
+                  <div className={`text-xs font-bold ${b.online ? 'text-emerald-300' : 'text-slate-400'}`}>
+                    {b.online ? 'Online' : 'Offline'}
+                  </div>
+                  <div className="text-[11px] text-slate-500">{formatAge(b.last_seen)}</div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                <span className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300">
+                  <Cpu className="h-3 w-3 text-orange-400" />
+                  FW: {b.firmware_version || 'unreported'}
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300">
+                  <KeyRound className="h-3 w-3 text-orange-400" />
+                  {b.has_own_key ? 'Per-board key' : 'Shared key'}
+                </span>
+                {latest?.rssi != null && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300">
+                    <Wifi className="h-3 w-3 text-orange-400" />
+                    {latest.rssi} dBm
+                  </span>
+                )}
+              </div>
+
+              {latest ? (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-1.5">
+                      <div className="text-[10px] uppercase text-slate-500">Uptime</div>
+                      <div className="font-semibold text-slate-200">{formatUptime(latest.uptime_s)}</div>
+                    </div>
+                    <div className="rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-1.5">
+                      <div className="text-[10px] uppercase text-slate-500">Uploads OK / Fail</div>
+                      <div className="font-semibold text-slate-200">
+                        {latest.upload_ok ?? '—'} / {latest.upload_fail ?? '—'}
+                      </div>
+                    </div>
+                    {latest.voltage_v != null && (
+                      <div className="rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-1.5">
+                        <div className="text-[10px] uppercase text-slate-500">Voltage</div>
+                        <div className="font-semibold text-slate-200">{latest.voltage_v.toFixed(2)} V</div>
+                      </div>
+                    )}
+                    {latest.temp_c != null && (
+                      <div className="rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-1.5">
+                        <div className="text-[10px] uppercase text-slate-500">Chip Temp</div>
+                        <div className="font-semibold text-slate-200">{latest.temp_c.toFixed(1)} °C</div>
+                      </div>
+                    )}
+                  </div>
+                  {(rssiSeries.length >= 2 || heapSeries.length >= 2) && (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      <Sparkline values={rssiSeries} label="Wi-Fi RSSI" unit=" dBm" color="#f97316" />
+                      <Sparkline values={heapSeries} label="Free Heap" unit=" KB" color="#38bdf8" />
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="text-xs text-slate-500">No telemetry recorded yet.</div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

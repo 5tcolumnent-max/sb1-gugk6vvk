@@ -38,7 +38,11 @@ import { createClient } from 'npm:@supabase/supabase-js@2.57.4';
 
 interface RexNotifyRequest {
   /** bridge_notes row id of the hub message Flip should be told about. */
-  hub_row_id: string;
+  hub_row_id?: string;
+  /** Optional critical hardware alert payload (service-role authenticated only). */
+  alert_title?: string;
+  alert_body?: string;
+  alert_url?: string;
 }
 
 interface PushSubscriptionRow {
@@ -85,16 +89,21 @@ Deno.serve(async (req: Request) => {
   if (!authUrl || !authKey) {
     return jsonResponse({ ok: false, error: 'lane_not_configured' }, 503);
   }
-  try {
-    const supabase = createClient(authUrl, authKey, {
-      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
-    });
-    const { data, error } = await supabase.auth.getUser(token);
-    if (error || !data.user || data.user.role === 'anon' || data.user.is_anonymous) {
+  const srvKeyA = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+  const srvKeyB = Deno.env.get('REX_SERVICE_ROLE_KEY') ?? '';
+  const isServiceCaller = Boolean((srvKeyA && token === srvKeyA) || (srvKeyB && token === srvKeyB));
+  if (!isServiceCaller) {
+    try {
+      const supabase = createClient(authUrl, authKey, {
+        auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+      });
+      const { data, error } = await supabase.auth.getUser(token);
+      if (error || !data.user || data.user.role === 'anon' || data.user.is_anonymous) {
+        return unauthorized();
+      }
+    } catch {
       return unauthorized();
     }
-  } catch {
-    return unauthorized();
   }
 
   const vapidPrivateKey = Deno.env.get('VAPID_PRIVATE_KEY') ?? '';
@@ -112,7 +121,15 @@ Deno.serve(async (req: Request) => {
   } catch {
     return jsonResponse({ ok: false, error: 'bad_json' }, 400);
   }
-  if (!body.hub_row_id) return jsonResponse({ ok: false, error: 'missing_hub_row_id' }, 400);
+  let payload: PushPayload;
+  if (isServiceCaller && body.alert_title && body.alert_body) {
+    payload = {
+      title: String(body.alert_title).slice(0, 80),
+      body: String(body.alert_body).slice(0, 140),
+      url: typeof body.alert_url === 'string' && body.alert_url.startsWith('/') ? body.alert_url : '/?action=open-hub',
+    };
+  } else {
+    if (!body.hub_row_id) return jsonResponse({ ok: false, error: 'missing_hub_row_id' }, 400);
 
   // ── Load the bridge row the notification is about ─────────────
   const rowRes = await fetch(
@@ -132,11 +149,12 @@ Deno.serve(async (req: Request) => {
     ? 'Nori'
     : (row.title.startsWith('hub:') ? row.title.slice(4) || 'Luna' : 'Luna');
   const cleanBody = row.body.replace(/```rex-card[\s\S]*?```/gi, '').replace(/\s+/g, ' ').trim();
-  const payload: PushPayload = {
-    title: lane,
-    body: (cleanBody || row.body).slice(0, 120),
-    url: `/?action=open-hub&hubmsg=${row.id}`,
-  };
+    payload = {
+      title: lane,
+      body: (cleanBody || row.body).slice(0, 120),
+      url: `/?action=open-hub&hubmsg=${row.id}`,
+    };
+  }
 
   // ── Load subscriptions ────────────────────────────────────────
   const subRes = await fetch(

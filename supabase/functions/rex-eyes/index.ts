@@ -2,13 +2,15 @@
 // Receives JPEG frames from Rex's ESP32-S3-CAM over HTTPS (device key auth)
 // and serves short-lived signed URLs + status to Flip's signed-in Rex web app.
 //
-// Deployed with verify_jwt = false so the ESP32 can POST with x-rex-device-key;
-// GET verifies Flip's Supabase user JWT explicitly against /auth/v1/user.
+// Backward-compatible with v2.2/v2.3 cams using the shared REX_EYES_DEVICE_KEY
+// and no x-rex-board-id header (defaults to rex-eyes-1).
+// Phase 1 additions: optional x-rex-board-id, per-board SHA-256 key hash auth
+// (with rotation overlap), rex_boards presence update, and rex_telemetry logging.
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers':
-    'authorization, x-client-info, apikey, content-type, x-rex-device-key, x-rex-rssi, x-rex-uptime, x-rex-sensor',
+    'authorization, x-client-info, apikey, content-type, x-rex-device-key, x-rex-board-id, x-rex-firmware, x-rex-rssi, x-rex-uptime, x-rex-sensor, x-rex-heap, x-rex-temp, x-rex-ok, x-rex-fail',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
 };
 
@@ -26,7 +28,7 @@ function jsonResponse(body: unknown, status = 200, extraHeaders?: Record<string,
 
 const FLIP_USER_ID = '94bf1d74-5259-4080-b764-524b28a53f10';
 const BUCKET = 'rex-eyes';
-const DEVICE_ID = 'rex-eyes-1';
+const DEFAULT_DEVICE_ID = 'rex-eyes-1';
 const LATEST_PATH = 'latest.jpg';
 const MAX_FRAME_BYTES = 200 * 1024; // 200 KB cap
 const MIN_UPLOAD_INTERVAL_MS = 900; // ~1 fps rate limit
@@ -35,7 +37,7 @@ const SIGNED_URL_TTL_S = 60;
 const HISTORY_MAX_FRAMES = 50;
 const HISTORY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-let lastUploadMs = 0;
+const lastUploadByBoard = new Map<string, number>();
 
 function timingSafeEqualStr(a: string, b: string): boolean {
   const enc = new TextEncoder();
@@ -49,9 +51,29 @@ function timingSafeEqualStr(a: string, b: string): boolean {
   return diff === 0;
 }
 
+async function sha256Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function sanitizeBoardId(raw: string | null): string {
+  if (!raw) return DEFAULT_DEVICE_ID;
+  const trimmed = raw.trim().slice(0, 64);
+  return /^[A-Za-z0-9._-]+$/.test(trimmed) ? trimmed : DEFAULT_DEVICE_ID;
+}
+
 function parseOptionalInt(val: string | null, min: number, max: number): number | null {
   if (!val) return null;
   const n = Number.parseInt(val.trim(), 10);
+  if (!Number.isFinite(n) || n < min || n > max) return null;
+  return n;
+}
+
+function parseOptionalFloat(val: string | null, min: number, max: number): number | null {
+  if (!val) return null;
+  const n = Number.parseFloat(val.trim());
   if (!Number.isFinite(n) || n < min || n > max) return null;
   return n;
 }
@@ -67,16 +89,26 @@ interface StateRow {
   frame_count: number;
 }
 
+interface BoardAuthRow {
+  board_id: string;
+  name: string;
+  role: string;
+  firmware_version: string | null;
+  key_hash: string | null;
+  prev_key_hash: string | null;
+}
+
 async function pruneHistory(
   supabaseUrl: string,
   storageHeaders: Record<string, string>,
+  prefix: string,
 ): Promise<void> {
   try {
     const listRes = await fetch(`${supabaseUrl}/storage/v1/object/list/${BUCKET}`, {
       method: 'POST',
       headers: { ...storageHeaders, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        prefix: 'history',
+        prefix,
         limit: 200,
         offset: 0,
         sortBy: { column: 'name', order: 'desc' },
@@ -97,7 +129,7 @@ async function pruneHistory(
       const ts = Number.parseInt(name.slice(0, -4), 10);
       const tooOld = Number.isFinite(ts) && now - ts > HISTORY_MAX_AGE_MS;
       if (i >= HISTORY_MAX_FRAMES || tooOld) {
-        toDelete.push(`history/${name}`);
+        toDelete.push(`${prefix}/${name}`);
       }
     }
     if (toDelete.length === 0) return;
@@ -138,12 +170,35 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   // ── POST: ESP32-S3-CAM frame upload ────────────────────────────────
   if (req.method === 'POST') {
-    const expectedKey = (Deno.env.get('REX_EYES_DEVICE_KEY') ?? '').trim();
-    if (!expectedKey) {
-      return jsonResponse({ ok: false, error: 'device_key_not_configured' }, 500);
-    }
+    const boardId = sanitizeBoardId(req.headers.get('x-rex-board-id'));
     const providedKey = (req.headers.get('x-rex-device-key') ?? '').trim();
-    if (!providedKey || !timingSafeEqualStr(providedKey, expectedKey)) {
+    if (!providedKey) {
+      return jsonResponse({ ok: false, error: 'unauthorized' }, 401);
+    }
+
+    // Load board row to support per-board keys (with overlap) alongside legacy shared key
+    let boardRow: BoardAuthRow | null = null;
+    try {
+      const bRes = await fetch(
+        `${supabaseUrl}/rest/v1/rex_boards?board_id=eq.${encodeURIComponent(boardId)}&select=board_id,name,role,firmware_version,key_hash,prev_key_hash`,
+        { headers: serviceHeaders, signal: AbortSignal.timeout(3_000) },
+      );
+      if (bRes.ok) {
+        const rows = (await bRes.json()) as BoardAuthRow[];
+        if (rows.length > 0) boardRow = rows[0];
+      }
+    } catch {
+      boardRow = null;
+    }
+
+    const expectedSharedKey = (Deno.env.get('REX_EYES_DEVICE_KEY') ?? '').trim();
+    const providedHash = await sha256Hex(providedKey);
+    const authed =
+      (boardRow?.key_hash && timingSafeEqualStr(providedHash, boardRow.key_hash.toLowerCase())) ||
+      (boardRow?.prev_key_hash && timingSafeEqualStr(providedHash, boardRow.prev_key_hash.toLowerCase())) ||
+      (expectedSharedKey && timingSafeEqualStr(providedKey, expectedSharedKey));
+
+    if (!authed) {
       return jsonResponse({ ok: false, error: 'unauthorized' }, 401);
     }
 
@@ -153,7 +208,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     const nowMs = Date.now();
-    if (nowMs - lastUploadMs < MIN_UPLOAD_INTERVAL_MS) {
+    const lastMs = lastUploadByBoard.get(boardId) ?? 0;
+    if (nowMs - lastMs < MIN_UPLOAD_INTERVAL_MS) {
       return jsonResponse({ ok: false, error: 'rate_limited' }, 429, { 'Retry-After': '1' });
     }
 
@@ -186,7 +242,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     let prevCount = 0;
     try {
       const stateRes = await fetch(
-        `${supabaseUrl}/rest/v1/rex_eyes_state?device_id=eq.${DEVICE_ID}&select=updated_at,frame_count`,
+        `${supabaseUrl}/rest/v1/rex_eyes_state?device_id=eq.${encodeURIComponent(boardId)}&select=updated_at,frame_count`,
         { headers: serviceHeaders, signal: AbortSignal.timeout(3_000) },
       );
       if (stateRes.ok) {
@@ -195,7 +251,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
           prevCount = Number(rows[0].frame_count ?? 0) || 0;
           const prevMs = rows[0].updated_at ? Date.parse(rows[0].updated_at) : 0;
           if (Number.isFinite(prevMs) && nowMs - prevMs < MIN_UPLOAD_INTERVAL_MS) {
-            lastUploadMs = prevMs;
+            lastUploadByBoard.set(boardId, prevMs);
             return jsonResponse({ ok: false, error: 'rate_limited' }, 429, { 'Retry-After': '1' });
           }
         }
@@ -204,10 +260,13 @@ Deno.serve(async (req: Request): Promise<Response> => {
       // Proceed if state read momentarily fails.
     }
 
-    lastUploadMs = nowMs;
+    lastUploadByBoard.set(boardId, nowMs);
 
-    // 1) Upsert latest.jpg into private bucket rex-eyes.
-    const upRes = await fetch(`${supabaseUrl}/storage/v1/object/${BUCKET}/${LATEST_PATH}`, {
+    const latestPath = boardId === DEFAULT_DEVICE_ID ? LATEST_PATH : `${boardId}/latest.jpg`;
+    const histPrefix = boardId === DEFAULT_DEVICE_ID ? 'history' : `${boardId}/history`;
+
+    // 1) Upsert latest frame into private bucket rex-eyes.
+    const upRes = await fetch(`${supabaseUrl}/storage/v1/object/${BUCKET}/${latestPath}`, {
       method: 'POST',
       headers: {
         ...serviceHeaders,
@@ -224,7 +283,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     // 2) Best-effort rolling history frame.
     const nextCount = prevCount + 1;
-    const histPath = `history/${nowMs}.jpg`;
+    const histPath = `${histPrefix}/${nowMs}.jpg`;
     fetch(`${supabaseUrl}/storage/v1/object/${BUCKET}/${histPath}`, {
       method: 'POST',
       headers: {
@@ -237,15 +296,20 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }).catch(() => {});
 
     if (nextCount % 10 === 0) {
-      // Fire-and-forget prune so upload stays fast.
-      pruneHistory(supabaseUrl, serviceHeaders).catch(() => {});
+      pruneHistory(supabaseUrl, serviceHeaders, histPrefix).catch(() => {});
     }
 
     // 3) Upsert rex_eyes_state row.
     const rssi = parseOptionalInt(req.headers.get('x-rex-rssi'), -130, 0);
     const uptimeS = parseOptionalInt(req.headers.get('x-rex-uptime'), 0, 10_000_000_000);
+    const freeHeap = parseOptionalInt(req.headers.get('x-rex-heap'), 0, 64_000_000);
+    const tempC = parseOptionalFloat(req.headers.get('x-rex-temp'), -40, 150);
+    const uploadOk = parseOptionalInt(req.headers.get('x-rex-ok'), 0, 2_000_000_000);
+    const uploadFail = parseOptionalInt(req.headers.get('x-rex-fail'), 0, 2_000_000_000);
     const rawSensor = (req.headers.get('x-rex-sensor') ?? '').trim().slice(0, 32);
     const cameraSensor = rawSensor && /^[A-Za-z0-9._ -]+$/.test(rawSensor) ? rawSensor : null;
+    const rawFw = (req.headers.get('x-rex-firmware') ?? '').trim().slice(0, 48);
+    const firmwareVersion = rawFw && /^[A-Za-z0-9._ -]+$/.test(rawFw) ? rawFw : null;
     const updatedAt = new Date(nowMs).toISOString();
 
     const dbRes = await fetch(`${supabaseUrl}/rest/v1/rex_eyes_state?on_conflict=device_id`, {
@@ -256,8 +320,8 @@ Deno.serve(async (req: Request): Promise<Response> => {
         Prefer: 'resolution=merge-duplicates,return=minimal',
       },
       body: JSON.stringify({
-        device_id: DEVICE_ID,
-        latest_path: LATEST_PATH,
+        device_id: boardId,
+        latest_path: latestPath,
         updated_at: updatedAt,
         size_bytes: bytes.length,
         rssi,
@@ -272,8 +336,66 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse({ ok: false, error: 'state_update_failed', status: dbRes.status }, 502);
     }
 
+    // 4) Phase 1 additive: update rex_boards presence + record rex_telemetry row (best-effort so uploads never break).
+    try {
+      await fetch(`${supabaseUrl}/rest/v1/rex_boards?on_conflict=board_id`, {
+        method: 'POST',
+        headers: {
+          ...serviceHeaders,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates,return=minimal',
+        },
+        body: JSON.stringify({
+          board_id: boardId,
+          name: boardRow?.name ?? boardId,
+          role: boardRow?.role ?? 'eye-cam',
+          firmware_version: firmwareVersion ?? boardRow?.firmware_version ?? null,
+          last_seen: updatedAt,
+          online: true,
+          updated_at: updatedAt,
+        }),
+        signal: AbortSignal.timeout(3_000),
+      });
+
+      await fetch(`${supabaseUrl}/rest/v1/rex_telemetry`, {
+        method: 'POST',
+        headers: {
+          ...serviceHeaders,
+          'Content-Type': 'application/json',
+          Prefer: 'return=minimal',
+        },
+        body: JSON.stringify({
+          board_id: boardId,
+          ts: updatedAt,
+          source: 'eye-upload',
+          rssi,
+          uptime_s: uptimeS,
+          free_heap: freeHeap,
+          temp_c: tempC,
+          upload_ok: uploadOk ?? nextCount,
+          upload_fail: uploadFail,
+          extra: { size_bytes: bytes.length, camera_sensor: cameraSensor, frame_count: nextCount },
+        }),
+        signal: AbortSignal.timeout(3_000),
+      });
+
+      // Auto-resolve any open offline alert for this board
+      fetch(
+        `${supabaseUrl}/rest/v1/rex_alerts?board_id=eq.${encodeURIComponent(boardId)}&rule=eq.board_offline&status=in.(open,acknowledged)`,
+        {
+          method: 'PATCH',
+          headers: { ...serviceHeaders, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+          body: JSON.stringify({ status: 'resolved', resolved_at: updatedAt, updated_at: updatedAt }),
+          signal: AbortSignal.timeout(2_500),
+        },
+      ).catch(() => {});
+    } catch {
+      // Never fail a valid camera frame upload if telemetry logging momentarily hiccups.
+    }
+
     return jsonResponse({
       ok: true,
+      board_id: boardId,
       size_bytes: bytes.length,
       updated_at: updatedAt,
       frame_count: nextCount,
@@ -310,8 +432,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return jsonResponse({ ok: false, error: 'forbidden' }, 403);
     }
 
+    const reqUrl = new URL(req.url);
+    const boardId = sanitizeBoardId(reqUrl.searchParams.get('board_id'));
+
     const stateRes = await fetch(
-      `${supabaseUrl}/rest/v1/rex_eyes_state?device_id=eq.${DEVICE_ID}&select=*`,
+      `${supabaseUrl}/rest/v1/rex_eyes_state?device_id=eq.${encodeURIComponent(boardId)}&select=*`,
       { headers: serviceHeaders, signal: AbortSignal.timeout(4_000) },
     );
     if (!stateRes.ok) {
@@ -321,6 +446,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     if (rows.length === 0) {
       return jsonResponse({
         ok: true,
+        board_id: boardId,
         online: false,
         has_frame: false,
         url: null,
@@ -374,6 +500,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     return jsonResponse({
       ok: true,
+      board_id: boardId,
       online,
       has_frame: Boolean(signedUrl),
       url: signedUrl,

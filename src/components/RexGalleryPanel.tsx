@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Eye, FileAudio, FileQuestion, FileText, FileVideo, Image as ImageIcon, X } from 'lucide-react';
+import { Activity, Eye, FileAudio, FileQuestion, FileText, FileVideo, Image as ImageIcon, X } from 'lucide-react';
+import RexCommandCenter from './RexCommandCenter';
 import RexEyesView from './RexEyesView';
 import {
   GALLERY_EMPTY_TEXT,
@@ -69,7 +70,7 @@ type LoadState =
   | { kind: 'ready' }
   | { kind: 'unavailable'; message: string };
 
-type Tab = 'eyes' | 'gallery' | 'files' | 'bank' | 'knowledge';
+type Tab = 'eyes' | 'command' | 'gallery' | 'files' | 'bank' | 'knowledge';
 
 function KindIcon({ kind }: { kind: GalleryItem['kind'] }) {
   if (kind === 'video') return <FileVideo className="h-5 w-5 text-orange-300" />;
@@ -322,6 +323,9 @@ export default function RexGalleryPanel({ onClose }: { onClose: () => void }) {
           <button type="button" onClick={() => setTab('eyes')} aria-pressed={tab === 'eyes'} className={tabClass('eyes')}>
             <span className="inline-flex items-center gap-1.5"><Eye className="w-3.5 h-3.5" />Eyes</span>
           </button>
+          <button type="button" onClick={() => setTab('command')} aria-pressed={tab === 'command'} className={tabClass('command')}>
+            <span className="inline-flex items-center gap-1.5"><Activity className="w-3.5 h-3.5" />Command</span>
+          </button>
           <button type="button" onClick={() => setTab('gallery')} aria-pressed={tab === 'gallery'} className={tabClass('gallery')}>
             Gallery
           </button>
@@ -351,6 +355,7 @@ export default function RexGalleryPanel({ onClose }: { onClose: () => void }) {
           )}
 
           {tab === 'eyes' && <RexEyesView />}
+          {tab === 'command' && <RexCommandCenter onOpenEyes={() => setTab('eyes')} />}
 
           {(tab === 'gallery' || tab === 'files') && (
             <>
