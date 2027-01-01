@@ -389,6 +389,282 @@ function BodyEstopCard() {
   );
 }
 
+
+// ── Phase 4/5 (items 48, 49, 50, 51): Household Electrical & Environment ──
+interface GridReadingRow {
+  id: number;
+  board_id: string | null;
+  recorded_at: string;
+  ac_voltage_v: number | null;
+  frequency_hz: number | null;
+  phase_deg: number | null;
+  current_a: number | null;
+  power_w: number | null;
+  source: string | null;
+}
+
+function GridAndEnvironmentCard() {
+  const [grid, setGrid] = useState<GridReadingRow | null>(null);
+  const [envReading, setEnvReading] = useState<{ temp_c: number | null; humidity_pct: number | null; ts: string | null } | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      setLoading(true);
+      const [gRes, tRes] = await Promise.all([
+        supabase.from('rex_grid_readings').select('id,board_id,recorded_at,ac_voltage_v,frequency_hz,phase_deg,current_a,power_w,source').order('recorded_at', { ascending: false }).limit(1),
+        supabase.from('rex_telemetry').select('ts,temp_c,extra').order('ts', { ascending: false }).limit(15),
+      ]);
+      if (!active) return;
+      if (!gRes.error && gRes.data && gRes.data.length > 0) {
+        setGrid(gRes.data[0] as GridReadingRow);
+      } else {
+        setGrid(null);
+      }
+      if (!tRes.error && tRes.data) {
+        const hit = (tRes.data as Array<{ ts: string; temp_c: number | null; extra: Record<string, unknown> | null }>).find(
+          (r) => r.extra && typeof r.extra === 'object' && 'env' in r.extra && (r.extra as Record<string, unknown>).env
+        );
+        if (hit && hit.extra && typeof hit.extra.env === 'object') {
+          const e = hit.extra.env as Record<string, unknown>;
+          setEnvReading({
+            temp_c: typeof e.temp_c === 'number' ? e.temp_c : hit.temp_c,
+            humidity_pct: typeof e.humidity_pct === 'number' ? e.humidity_pct : null,
+            ts: hit.ts,
+          });
+        } else {
+          setEnvReading(null);
+        }
+      }
+      setLoading(false);
+    }
+    load();
+    return () => { active = false; };
+  }, []);
+
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-100">Household Electrical &amp; Environment</h3>
+          <p className="text-xs text-slate-400">
+            AC voltage, frequency &amp; phase (items 49–51) and ambient temp/humidity alongside power (item 48).
+          </p>
+        </div>
+        <span className="rounded-full border border-slate-700 bg-slate-800/80 px-2.5 py-0.5 text-[11px] text-slate-300">
+          {grid ? 'Live' : 'No data yet'}
+        </span>
+      </div>
+
+      {loading ? (
+        <div className="text-xs text-slate-500">Loading electrical and environment status…</div>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-1.5">
+            <div className="text-xs font-medium text-slate-200">Household Electrical (Isolated AC)</div>
+            {grid ? (
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div><span className="text-slate-500">AC Voltage:</span> <span className="font-semibold text-slate-100">{grid.ac_voltage_v != null ? `${grid.ac_voltage_v.toFixed(1)} V` : '—'}</span></div>
+                <div><span className="text-slate-500">Frequency:</span> <span className="font-semibold text-slate-100">{grid.frequency_hz != null ? `${grid.frequency_hz.toFixed(2)} Hz` : '—'}</span></div>
+                <div><span className="text-slate-500">Phase:</span> <span className="font-semibold text-slate-100">{grid.phase_deg != null ? `${grid.phase_deg.toFixed(1)}°` : '—'}</span></div>
+                <div><span className="text-slate-500">Power:</span> <span className="font-semibold text-slate-100">{grid.power_w != null ? `${grid.power_w.toFixed(0)} W` : '—'}</span></div>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400">
+                No household electrical data yet — waiting on isolated AC sensors. Alert thresholds (110/105 V low, 126/130 V high, 59.8–60.2 Hz) are active above.
+              </p>
+            )}
+            <p className="text-[11px] text-amber-400/90">
+              Safety: INA219 is low-voltage DC only. Never connect it to household AC mains.
+            </p>
+          </div>
+
+          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-1.5">
+            <div className="text-xs font-medium text-slate-200">Ambient Temp &amp; Humidity (Item 48)</div>
+            {envReading ? (
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div><span className="text-slate-500">Temperature:</span> <span className="font-semibold text-slate-100">{envReading.temp_c != null ? `${envReading.temp_c.toFixed(1)} °C` : '—'}</span></div>
+                <div><span className="text-slate-500">Humidity:</span> <span className="font-semibold text-slate-100">{envReading.humidity_pct != null ? `${envReading.humidity_pct.toFixed(1)} %` : '—'}</span></div>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400">
+                No temp/humidity sensor data yet — waiting on SHT31 / BME280 sensor. Thermal alert (warn 45 °C, critical 55 °C) is ready.
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Phase 4 (items 17 & 67): Offline Resilience & Local Pi 5 Gemma Brain ──
+function OfflineAndLocalBrainCard() {
+  const [online, setOnline] = useState<boolean>(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const [endpoint, setEndpoint] = useState<string>(() => {
+    try { return localStorage.getItem('rex_local_brain_url') || 'http://rex-pi5.local:8080'; } catch { return 'http://rex-pi5.local:8080'; }
+  });
+  const [probeState, setProbeState] = useState<string>('');
+  const [probing, setProbing] = useState(false);
+
+  useEffect(() => {
+    const onUp = () => setOnline(true);
+    const onDown = () => setOnline(false);
+    window.addEventListener('online', onUp);
+    window.addEventListener('offline', onDown);
+    return () => {
+      window.removeEventListener('online', onUp);
+      window.removeEventListener('offline', onDown);
+    };
+  }, []);
+
+  const saveEndpoint = (val: string) => {
+    setEndpoint(val);
+    try { localStorage.setItem('rex_local_brain_url', val); } catch { /* ignore */ }
+  };
+
+  const testLocalBrain = async () => {
+    setProbing(true);
+    setProbeState('Checking /health…');
+    try {
+      const clean = endpoint.replace(/\/+$/, '');
+      const res = await fetch(`${clean}/health`, { signal: AbortSignal.timeout(4000) });
+      if (!res.ok) {
+        setProbeState(`HTTP ${res.status} from local brain`);
+      } else {
+        const data = (await res.json()) as { ok?: boolean; temp_c?: number; model_present?: boolean };
+        setProbeState(`Online — temp ${data.temp_c ?? '—'} °C, model ${data.model_present ? 'loaded' : 'not downloaded yet'}`);
+      }
+    } catch {
+      setProbeState('Unreachable (expected until Raspberry Pi 5 kit is running on LAN).');
+    } finally {
+      setProbing(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-100">Offline Mode &amp; Local Gemma Brain (Pi 5)</h3>
+          <p className="text-xs text-slate-400">
+            Provider independence (item 17) and local Gemma 4 E2B endpoint on Raspberry Pi 5 (item 67).
+          </p>
+        </div>
+        <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${online ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'}`}>
+          {online ? 'Network Online' : 'Offline Mode'}
+        </span>
+      </div>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <input
+          type="text"
+          value={endpoint}
+          onChange={(e) => saveEndpoint(e.target.value)}
+          placeholder="http://rex-pi5.local:8080"
+          className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 focus:border-orange-500 focus:outline-none"
+        />
+        <button
+          type="button"
+          onClick={testLocalBrain}
+          disabled={probing}
+          className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+        >
+          {probing ? 'Testing…' : 'Test Local Brain'}
+        </button>
+      </div>
+      {probeState && <div className="text-xs text-slate-300">{probeState}</div>}
+    </div>
+  );
+}
+
+// ── Phase 5 (items 16 & 23): East/West Collectors & Handler Registry ──
+interface CollectorRow {
+  id: number;
+  collector: string;
+  recorded_at: string;
+  category: string;
+  summary: string;
+}
+interface HandlerRow {
+  id: number;
+  display_name: string;
+  role: string;
+  phone_label: string | null;
+  enabled: boolean;
+  notes: string | null;
+}
+
+function CollectorsAndHandlersCard() {
+  const [collectors, setCollectors] = useState<CollectorRow[]>([]);
+  const [handlers, setHandlers] = useState<HandlerRow[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      setLoading(true);
+      const [cRes, hRes] = await Promise.all([
+        supabase.from('rex_collector_readings').select('id,collector,recorded_at,category,summary').order('recorded_at', { ascending: false }).limit(6),
+        supabase.from('rex_handlers').select('id,display_name,role,phone_label,enabled,notes').order('id', { ascending: true }),
+      ]);
+      if (!active) return;
+      setCollectors((!cRes.error && cRes.data ? cRes.data : []) as CollectorRow[]);
+      setHandlers((!hRes.error && hRes.data ? hRes.data : []) as HandlerRow[]);
+      setLoading(false);
+    }
+    load();
+    return () => { active = false; };
+  }, []);
+
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+      <div>
+        <h3 className="text-sm font-semibold text-slate-100">East / West Collectors &amp; Handler Registry</h3>
+        <p className="text-xs text-slate-400">
+          Boundary data collectors (item 16) and multi-handler permissions table (item 23 — owner-only until Flip adds anyone).
+        </p>
+      </div>
+      {loading ? (
+        <div className="text-xs text-slate-500">Loading collectors and handlers…</div>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-1.5">
+            <div className="text-xs font-medium text-slate-200">East / West Data Collectors</div>
+            {collectors.length === 0 ? (
+              <p className="text-xs text-slate-400">No collector readings yet — ready for East/West boundary nodes or 4:11 evidence logs.</p>
+            ) : (
+              <ul className="space-y-1 text-xs text-slate-300">
+                {collectors.map((c) => (
+                  <li key={c.id} className="flex justify-between gap-2">
+                    <span className="uppercase text-orange-400">{c.collector}</span>
+                    <span className="truncate flex-1">{c.summary || c.category}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 space-y-1.5">
+            <div className="text-xs font-medium text-slate-200">Authorized Handlers</div>
+            {handlers.length === 0 ? (
+              <p className="text-xs text-slate-400">Owner only (Flip Mos).</p>
+            ) : (
+              <ul className="space-y-1 text-xs text-slate-300">
+                {handlers.map((h) => (
+                  <li key={h.id} className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-slate-100">{h.display_name}</span>
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase text-slate-300">{h.role}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function RexCommandCenter({
   onOpenEyes,
 }: {
@@ -764,6 +1040,9 @@ export default function RexCommandCenter({
       <BodyEstopCard />
       <Phase3ThresholdsCard />
       <OtaReleasesCard />
+      <GridAndEnvironmentCard />
+      <OfflineAndLocalBrainCard />
+      <CollectorsAndHandlersCard />
     </div>
   );
 }

@@ -482,6 +482,128 @@ async function evaluateConfigurableRailRules(
       await resolveAlert(supabaseUrl, serviceHeaders, boardId, 'rail_overcurrent');
     }
   }
+
+  // Phase 4/5 (items 48, 49, 50): thermal + household electrical (isolated AC sensor) rules
+  const extraObj = (latest.extra && typeof latest.extra === 'object') ? (latest.extra as Record<string, unknown>) : null;
+  const envObj = extraObj && typeof extraObj.env === 'object' && extraObj.env ? (extraObj.env as Record<string, unknown>) : null;
+  const envTemp = typeof envObj?.temp_c === 'number' ? envObj.temp_c : latest.temp_c;
+  const envRule = byRule.get('env_temp_high');
+  if (envTemp !== null && envTemp !== undefined && Number.isFinite(envTemp) && envRule?.enabled) {
+    const warn = envRule.warn_value ?? 45.0;
+    const crit = envRule.critical_value ?? 55.0;
+    if (envTemp >= warn) {
+      await openOrUpdateAlert(supabaseUrl, serviceHeaders, serviceKey, {
+        board_id: boardId,
+        rule: 'env_temp_high',
+        severity: envTemp >= crit ? 'critical' : 'warning',
+        message: `${boardId} temperature high (${envTemp.toFixed(1)} C; warn ${warn} C, critical ${crit} C).`,
+        value: envTemp,
+        threshold: envTemp >= crit ? crit : warn,
+      });
+    } else if (envTemp <= warn - 2.0) {
+      await resolveAlert(supabaseUrl, serviceHeaders, boardId, 'env_temp_high');
+    }
+  }
+
+  const gridObj = extraObj && typeof extraObj.grid === 'object' && extraObj.grid ? (extraObj.grid as Record<string, unknown>) : null;
+  if (gridObj) {
+    const acV = typeof gridObj.ac_voltage_v === 'number' ? gridObj.ac_voltage_v : null;
+    const freqHz = typeof gridObj.frequency_hz === 'number' ? gridObj.frequency_hz : null;
+    const phaseDeg = typeof gridObj.phase_deg === 'number' ? gridObj.phase_deg : null;
+    const currA = typeof gridObj.current_a === 'number' ? gridObj.current_a : null;
+    const powerW = typeof gridObj.power_w === 'number' ? gridObj.power_w : null;
+
+    // Persist household electrical reading to rex_grid_readings
+    try {
+      await fetch(`${supabaseUrl}/rest/v1/rex_grid_readings`, {
+        method: 'POST',
+        headers: { ...serviceHeaders, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+        body: JSON.stringify({
+          board_id: boardId,
+          ac_voltage_v: acV,
+          frequency_hz: freqHz,
+          phase_deg: phaseDeg,
+          current_a: currA,
+          power_w: powerW,
+          source: typeof gridObj.source === 'string' ? gridObj.source.slice(0, 64) : 'isolated_ac_sensor',
+          extra: gridObj,
+        }),
+        signal: AbortSignal.timeout(3_000),
+      });
+    } catch { /* non-fatal */ }
+
+    const vLow = byRule.get('grid_ac_voltage_low');
+    if (acV !== null && vLow?.enabled) {
+      const warn = vLow.warn_value ?? 110;
+      const crit = vLow.critical_value ?? 105;
+      if (acV < warn) {
+        await openOrUpdateAlert(supabaseUrl, serviceHeaders, serviceKey, {
+          board_id: boardId,
+          rule: 'grid_ac_voltage_low',
+          severity: acV < crit ? 'critical' : 'warning',
+          message: `Household AC voltage low (${acV.toFixed(1)} V; warn < ${warn} V, critical < ${crit} V).`,
+          value: acV,
+          threshold: acV < crit ? crit : warn,
+        });
+      } else if (acV >= warn + 1.0) {
+        await resolveAlert(supabaseUrl, serviceHeaders, boardId, 'grid_ac_voltage_low');
+      }
+    }
+
+    const vHigh = byRule.get('grid_ac_voltage_high');
+    if (acV !== null && vHigh?.enabled) {
+      const warn = vHigh.warn_value ?? 126;
+      const crit = vHigh.critical_value ?? 130;
+      if (acV > warn) {
+        await openOrUpdateAlert(supabaseUrl, serviceHeaders, serviceKey, {
+          board_id: boardId,
+          rule: 'grid_ac_voltage_high',
+          severity: acV > crit ? 'critical' : 'warning',
+          message: `Household AC voltage high (${acV.toFixed(1)} V; warn > ${warn} V, critical > ${crit} V).`,
+          value: acV,
+          threshold: acV > crit ? crit : warn,
+        });
+      } else if (acV <= warn - 1.0) {
+        await resolveAlert(supabaseUrl, serviceHeaders, boardId, 'grid_ac_voltage_high');
+      }
+    }
+
+    const fLow = byRule.get('grid_freq_low');
+    if (freqHz !== null && fLow?.enabled) {
+      const warn = fLow.warn_value ?? 59.8;
+      const crit = fLow.critical_value ?? 59.5;
+      if (freqHz < warn) {
+        await openOrUpdateAlert(supabaseUrl, serviceHeaders, serviceKey, {
+          board_id: boardId,
+          rule: 'grid_freq_low',
+          severity: freqHz < crit ? 'critical' : 'warning',
+          message: `Household AC frequency low (${freqHz.toFixed(2)} Hz; warn < ${warn} Hz).`,
+          value: freqHz,
+          threshold: freqHz < crit ? crit : warn,
+        });
+      } else if (freqHz >= warn + 0.05) {
+        await resolveAlert(supabaseUrl, serviceHeaders, boardId, 'grid_freq_low');
+      }
+    }
+
+    const fHigh = byRule.get('grid_freq_high');
+    if (freqHz !== null && fHigh?.enabled) {
+      const warn = fHigh.warn_value ?? 60.2;
+      const crit = fHigh.critical_value ?? 60.5;
+      if (freqHz > warn) {
+        await openOrUpdateAlert(supabaseUrl, serviceHeaders, serviceKey, {
+          board_id: boardId,
+          rule: 'grid_freq_high',
+          severity: freqHz > crit ? 'critical' : 'warning',
+          message: `Household AC frequency high (${freqHz.toFixed(2)} Hz; warn > ${warn} Hz).`,
+          value: freqHz,
+          threshold: freqHz > crit ? crit : warn,
+        });
+      } else if (freqHz <= warn - 0.05) {
+        await resolveAlert(supabaseUrl, serviceHeaders, boardId, 'grid_freq_high');
+      }
+    }
+  }
 }
 
 Deno.serve(async (req: Request): Promise<Response> => {
