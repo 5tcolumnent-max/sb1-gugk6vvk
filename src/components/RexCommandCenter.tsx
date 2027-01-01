@@ -726,6 +726,249 @@ function SweeperScaleLine() {
   );
 }
 
+
+// ── Bluetooth Backup Control (v1.2-ble, Web Bluetooth fallback when Wi-Fi is down) ──
+const REX_BLE_SVC_UUID    = '7e3a0001-9c4f-4b2e-8a1d-5f6c7b8e9a01';
+const REX_BLE_CMD_UUID    = '7e3a0002-9c4f-4b2e-8a1d-5f6c7b8e9a01';
+const REX_BLE_ESTOP_UUID  = '7e3a0003-9c4f-4b2e-8a1d-5f6c7b8e9a01';
+const REX_BLE_STATUS_UUID = '7e3a0004-9c4f-4b2e-8a1d-5f6c7b8e9a01';
+
+interface BleStatusPayload {
+  fw?: string;
+  armed?: boolean;
+  estop?: boolean;
+  btn?: boolean;
+  cloud?: boolean;
+  wifi?: boolean;
+  bonds?: number;
+  speed?: number;
+  reason?: string;
+  v?: number;
+  ma?: number;
+  pitch?: number;
+  roll?: number;
+  fall?: boolean;
+  mods?: { ina?: number; mpu?: number; fsr?: number; mic?: number; gpio?: number };
+}
+
+interface WebBleChar {
+  writeValue: (data: BufferSource) => Promise<void>;
+  readValue: () => Promise<DataView>;
+  startNotifications: () => Promise<WebBleChar>;
+  addEventListener: (ev: string, fn: (e: Event) => void) => void;
+  value?: DataView;
+}
+interface WebBleService {
+  getCharacteristic: (uuid: string) => Promise<WebBleChar>;
+}
+interface WebBleGatt {
+  connected: boolean;
+  connect: () => Promise<WebBleGatt>;
+  disconnect: () => void;
+  getPrimaryService: (uuid: string) => Promise<WebBleService>;
+}
+interface WebBleDevice {
+  name?: string;
+  gatt?: WebBleGatt;
+  addEventListener: (ev: string, fn: () => void) => void;
+}
+interface WebBluetoothApi {
+  requestDevice: (opts: { filters: Array<{ services?: string[]; namePrefix?: string }>; optionalServices?: string[] }) => Promise<WebBleDevice>;
+}
+
+function BluetoothBackupCard() {
+  const bleSupported = typeof navigator !== 'undefined' && 'bluetooth' in navigator;
+  const [connected, setConnected] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [deviceName, setDeviceName] = useState<string>('');
+  const [status, setStatus] = useState<BleStatusPayload | null>(null);
+  const [msg, setMsg] = useState<string>('');
+  const [cmdInput, setCmdInput] = useState<string>('');
+
+  const devRef = useRef<WebBleDevice | null>(null);
+  const cmdRef = useRef<WebBleChar | null>(null);
+  const estopRef = useRef<WebBleChar | null>(null);
+  const statusRef = useRef<WebBleChar | null>(null);
+
+  const parseStatus = (dv?: DataView) => {
+    if (!dv) return;
+    try {
+      const txt = new TextDecoder().decode(dv.buffer.slice(dv.byteOffset, dv.byteOffset + dv.byteLength));
+      const parsed = JSON.parse(txt) as BleStatusPayload;
+      setStatus(parsed);
+    } catch {
+      /* ignore partial */
+    }
+  };
+
+  const connectBle = async () => {
+    if (!bleSupported) return;
+    setConnecting(true);
+    setMsg('Scanning for REX-BODY-1…');
+    try {
+      const bt = (navigator as unknown as { bluetooth: WebBluetoothApi }).bluetooth;
+      const dev = await bt.requestDevice({
+        filters: [{ services: [REX_BLE_SVC_UUID] }, { namePrefix: 'REX-BODY' }],
+        optionalServices: [REX_BLE_SVC_UUID],
+      });
+      devRef.current = dev;
+      setDeviceName(dev.name || 'REX-BODY-1');
+      dev.addEventListener('gattserverdisconnected', () => {
+        setConnected(false);
+        cmdRef.current = null;
+        estopRef.current = null;
+        statusRef.current = null;
+        setMsg('Bluetooth disconnected.');
+      });
+      if (!dev.gatt) throw new Error('No GATT server on device');
+      const gatt = await dev.gatt.connect();
+      const svc = await gatt.getPrimaryService(REX_BLE_SVC_UUID);
+      const [cCmd, cEstop, cStatus] = await Promise.all([
+        svc.getCharacteristic(REX_BLE_CMD_UUID),
+        svc.getCharacteristic(REX_BLE_ESTOP_UUID),
+        svc.getCharacteristic(REX_BLE_STATUS_UUID),
+      ]);
+      cmdRef.current = cCmd;
+      estopRef.current = cEstop;
+      statusRef.current = cStatus;
+      cStatus.addEventListener('characteristicvaluechanged', (ev: Event) => {
+        const target = ev.target as unknown as WebBleChar;
+        parseStatus(target?.value);
+      });
+      await cStatus.startNotifications();
+      const initial = await cStatus.readValue();
+      parseStatus(initial);
+      setConnected(true);
+      setMsg('Connected. First encrypted command will prompt for the 6-digit passkey shown on Serial Monitor.');
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Bluetooth connection cancelled or failed.');
+      setConnected(false);
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const disconnectBle = () => {
+    try { devRef.current?.gatt?.disconnect(); } catch { /* ignore */ }
+    setConnected(false);
+    setMsg('Disconnected.');
+  };
+
+  const sendEstop = async () => {
+    if (!estopRef.current) { setMsg('Not connected.'); return; }
+    try {
+      await estopRef.current.writeValue(new TextEncoder().encode('estop'));
+      setMsg('BLE E-STOP sent — body controller latched.');
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Failed to send E-STOP.');
+    }
+  };
+
+  const sendCmd = async (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    if (trimmed.toLowerCase() === 'estop') { await sendEstop(); return; }
+    if (!cmdRef.current) { setMsg('Not connected.'); return; }
+    try {
+      await cmdRef.current.writeValue(new TextEncoder().encode(trimmed));
+      setMsg(`Sent over encrypted BLE: ${trimmed}`);
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'Command failed (check pairing/passkey).');
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-100">Bluetooth Backup Control</h3>
+          <p className="text-xs text-slate-400">
+            Direct BLE fallback for <span className="font-mono text-slate-300">REX-BODY-1</span> (v1.2-ble) when Wi-Fi is down. Single bonded phone; 6-digit passkey on Serial Monitor; hold BOOT 5 s to clear bond.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${connected ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' : 'bg-slate-800 text-slate-400 border border-slate-700'}`}>
+            {connected ? `Connected: ${deviceName}` : 'Not connected'}
+          </span>
+          {bleSupported && (
+            connected ? (
+              <button type="button" onClick={disconnectBle} className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">
+                Disconnect
+              </button>
+            ) : (
+              <button type="button" onClick={connectBle} disabled={connecting} className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50">
+                {connecting ? 'Connecting…' : 'Connect / Pair BLE'}
+              </button>
+            )
+          )}
+        </div>
+      </div>
+
+      {!bleSupported && (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          Web Bluetooth is not supported in this browser (for example iPhone Safari or Firefox). Open the Rex Command Center in <strong>Chrome on Android</strong> (or Chrome/Edge on desktop) over HTTPS to use Bluetooth backup.
+        </div>
+      )}
+
+      {bleSupported && (
+        <div className="space-y-3">
+          <button
+            type="button"
+            onClick={sendEstop}
+            disabled={!connected}
+            className="w-full rounded-xl border-2 border-red-500 bg-red-600 py-3 text-sm font-bold tracking-wide text-white shadow hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            EMERGENCY STOP (BLE E-STOP — ALWAYS ACCEPTED)
+          </button>
+
+          {connected && (
+            <>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" onClick={() => sendCmd('disarm')} className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">Disarm</button>
+                <button type="button" onClick={() => sendCmd('neutral')} className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">Neutral Pose</button>
+                <button type="button" onClick={() => sendCmd('reset')} className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/20">Reset E-Stop Latch</button>
+                <button type="button" onClick={() => sendCmd('arm')} className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20">Arm (Neutral)</button>
+                <button type="button" onClick={() => sendCmd('status')} className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700">Refresh Status</button>
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={cmdInput}
+                  onChange={(e) => setCmdInput(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && cmdInput.trim()) { sendCmd(cmdInput); setCmdInput(''); } }}
+                  placeholder="BLE command (e.g. move neck_pan 100, speed 15, mod ina 1, sensors)"
+                  className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => { if (cmdInput.trim()) { sendCmd(cmdInput); setCmdInput(''); } }}
+                  className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                >
+                  Send
+                </button>
+              </div>
+
+              {status && (
+                <div className="grid grid-cols-2 gap-2 rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs sm:grid-cols-4">
+                  <div><span className="text-slate-500">Armed:</span> <span className={status.armed ? 'font-semibold text-emerald-300' : 'text-slate-200'}>{status.armed ? 'YES' : 'no'}</span></div>
+                  <div><span className="text-slate-500">E-Stop:</span> <span className={status.estop ? 'font-semibold text-red-400' : 'text-slate-200'}>{status.estop ? `LATCHED (${status.reason || 'active'})` : 'clear'}</span></div>
+                  <div><span className="text-slate-500">Wi-Fi:</span> <span className="text-slate-200">{status.wifi ? 'up' : 'down'}</span></div>
+                  <div><span className="text-slate-500">Bonds / Speed:</span> <span className="text-slate-200">{status.bonds ?? 0} / {status.speed ?? 20}°/s</span></div>
+                  {typeof status.v === 'number' && <div><span className="text-slate-500">Rail:</span> <span className="text-slate-200">{status.v.toFixed(2)} V / {status.ma ?? 0} mA</span></div>}
+                  {typeof status.pitch === 'number' && <div><span className="text-slate-500">Tilt:</span> <span className="text-slate-200">P {status.pitch.toFixed(1)}° R {status.roll?.toFixed(1) ?? 0}°</span></div>}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {msg && <div className="text-xs text-slate-300">{msg}</div>}
+    </div>
+  );
+}
+
 export default function RexCommandCenter({
   onOpenEyes,
 }: {
@@ -1099,6 +1342,7 @@ export default function RexCommandCenter({
         })}
       </div>
       <BodyEstopCard />
+      <BluetoothBackupCard />
       <Phase3ThresholdsCard />
       <OtaReleasesCard />
       <GridAndEnvironmentCard />
