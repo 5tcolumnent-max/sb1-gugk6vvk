@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
+import { registerVoiceAudioRelease } from '../lib/rexVoice';
 
 export interface AudioDevice {
   deviceId: string;
@@ -55,6 +56,8 @@ export function useAudioFeed(): [AudioFeedState, AudioFeedControls] {
   const secure = isSecure();
 
   const streamRef = useRef<MediaStream | null>(null);
+  const captureGeneration = useRef(0);
+  const pendingCapture = useRef(false);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
@@ -100,6 +103,7 @@ export function useAudioFeed(): [AudioFeedState, AudioFeedControls] {
   }, []);
 
   const stop = useCallback(() => {
+    captureGeneration.current += 1;
     cancelAnimationFrame(animFrameRef.current);
     stopMonitor();
     if (streamRef.current) {
@@ -134,11 +138,23 @@ export function useAudioFeed(): [AudioFeedState, AudioFeedControls] {
       audioConstraints.deviceId = { exact: selectedDeviceId };
     }
 
+    const generation = ++captureGeneration.current;
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(t => t.stop());
+      streamRef.current = null;
+    }
     try {
+      pendingCapture.current = true;
       const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+      if (generation === captureGeneration.current) pendingCapture.current = false;
+      if (generation !== captureGeneration.current) {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
       streamRef.current = stream;
 
       const found = await enumerateAudioDevices();
+      if (generation !== captureGeneration.current) return;
       setDevices(found);
 
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -168,6 +184,8 @@ export function useAudioFeed(): [AudioFeedState, AudioFeedControls] {
       animFrameRef.current = requestAnimationFrame(tick);
       setActive(true);
     } catch (err) {
+      if (generation !== captureGeneration.current) return;
+      pendingCapture.current = false;
       const e = err as DOMException;
       if (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError') {
         setError('Microphone permission denied. Allow access in your browser settings.');
@@ -188,8 +206,19 @@ export function useAudioFeed(): [AudioFeedState, AudioFeedControls] {
     }
   }, [active, stop]);
 
+  const releaseForSpeechRef = useRef<() => boolean>(() => false);
+  releaseForSpeechRef.current = () => {
+    // Incrementing always invalidates a permission request still pending.
+    const held = !!streamRef.current;
+    if (held || pendingCapture.current) stop();
+    pendingCapture.current = false;
+    return held;
+  };
+  useEffect(() => registerVoiceAudioRelease(() => releaseForSpeechRef.current()), []);
+
   useEffect(() => {
     return () => {
+      captureGeneration.current += 1;
       cancelAnimationFrame(animFrameRef.current);
       if (monitorGainRef.current) monitorGainRef.current.disconnect();
       if (streamRef.current) streamRef.current.getTracks().forEach(t => t.stop());

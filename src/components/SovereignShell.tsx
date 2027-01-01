@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { showMicNotice } from '../lib/micNotice';
+import { requestRexMicrophonePermission } from '../lib/rexVoice';
 import {
   Shield,
   LayoutDashboard,
@@ -603,8 +604,7 @@ function MicPermissionButton() {
       // Asking for the mic is what makes Chrome show its own Allow prompt.
       // The stream is stopped the moment it arrives — this only opens the
       // permission door, it does not listen to anything.
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stream.getTracks().forEach((t) => t.stop());
+      await requestRexMicrophonePermission();
     } catch (error: any) { showMicNotice(String(error?.name || 'unknown')); }
     try {
       const status = await (navigator as any).permissions.query({ name: 'microphone' });
@@ -619,7 +619,7 @@ function MicPermissionButton() {
     const next = !micEnabled;
     setMicEnabled(next);
     try { window.localStorage.setItem('rex-mic-enabled', next ? '1' : '0'); } catch { /* storage unavailable — the switch still holds for this session */ }
-    window.dispatchEvent(new Event('rex-mic-pref-changed'));
+    window.dispatchEvent(new CustomEvent('rex-mic-pref-changed', { detail: next }));
   };
 
   const blocked = permState === 'denied';
