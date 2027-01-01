@@ -73,7 +73,7 @@ export function rexNotifySupported(): boolean {
 export async function registerRexNotifyWorker(): Promise<ServiceWorkerRegistration | null> {
   if (!rexNotifySupported()) return null;
   try {
-    return await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`);
+    return await navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL, updateViaCache: 'none' });
   } catch {
     return null;
   }

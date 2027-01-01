@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { AuthProvider } from './lib/authContext';
 import './index.css';
+import { setupRexInstall } from './lib/rexInstall';
+
+setupRexInstall();
 
 // Rex notification path: preserve the notification deep link across the
 // sign-in screen. Sessions are memory-only and the sign-in flow can drop

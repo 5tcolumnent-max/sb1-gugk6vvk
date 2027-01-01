@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { clearMicNotice, showMicNotice } from '../lib/micNotice';
 import { ArrowLeft, Camera, Heart, Maximize2, Mic, Minimize2, Moon, Paperclip, Phone, Volume2, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import {
@@ -1270,12 +1271,13 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     if (openMicRef.current) { stopOpenMic(); return; }
     // Rex's own microphone switch is Off — Rex does not listen, in any
     // mode. The toggle simply does not take.
-    if (!rexMicEnabled()) return;
+    if (!rexMicEnabled()) { showMicNotice('disabled'); return; }
     const SpeechRecognitionCtor =
       typeof window !== 'undefined'
         ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
         : null;
-    if (!SpeechRecognitionCtor) return; // no recognition in this browser
+    if (!SpeechRecognitionCtor) { showMicNotice('unsupported'); return; } // no recognition in this browser
+    clearMicNotice();
     openMicStopRef.current = false;
     openMicRef.current = true;
     setOpenMic(true);
@@ -1288,7 +1290,8 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
       typeof window !== 'undefined'
         ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
         : null;
-    if (!SpeechRecognitionCtor || listening) return;
+    if (!SpeechRecognitionCtor) { showMicNotice('unsupported'); return; }
+    if (listening) return;
     // Rested for speech (open mic only): continuous listening stays
     // down until the yield controller resumes it — a stray restart
     // must not grab the microphone back while a reply is speaking.
@@ -1297,7 +1300,8 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     // Rex's own microphone switch (header Microphone button) is Off —
     // Rex does not listen. Both the Talk button and quick-talk's
     // auto-start come through here, so this one check covers both.
-    if (!rexMicEnabled()) return;
+    if (!rexMicEnabled()) { showMicNotice('disabled'); return; }
+    if (!continuous) clearMicNotice();
     const recognition = new SpeechRecognitionCtor();
     recognition.lang = 'en-US';
     recognition.interimResults = false;
@@ -1319,6 +1323,10 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
       }
     };
     recognition.onerror = (event: any) => {
+      const micError = String(event?.error || 'unknown');
+      if (!continuous || (micError !== 'no-speech' && micError !== 'aborted' && openMicRef.current && !openMicStopRef.current)) {
+        showMicNotice(micError);
+      }
       setListening(false);
       if (!continuous) { setMicOn(false); return; }
       const err = event?.error;
@@ -1341,7 +1349,8 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
     setMicOn(true);
     try {
       recognition.start();
-    } catch {
+    } catch (error: any) {
+      showMicNotice(String(error?.name || 'unknown'));
       setListening(false);
       if (!continuous) setMicOn(false);
       else scheduleOpenMicRestart();
@@ -1359,6 +1368,7 @@ export default function LunaHubModal({ onClose, quickTalk = false, notifyMsgId }
         : null;
     if (!SpeechRecognitionCtor) {
       // No speech recognition in this browser — keep the plain toggle behavior.
+      showMicNotice('unsupported');
       setMicOn(!micOn);
       return;
     }

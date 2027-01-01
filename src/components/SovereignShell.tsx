@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { showMicNotice } from '../lib/micNotice';
 import {
   Shield,
   LayoutDashboard,
@@ -604,7 +605,7 @@ function MicPermissionButton() {
       // permission door, it does not listen to anything.
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       stream.getTracks().forEach((t) => t.stop());
-    } catch { /* Chrome said no, or there is no mic — the state below shows the truth */ }
+    } catch (error: any) { showMicNotice(String(error?.name || 'unknown')); }
     try {
       const status = await (navigator as any).permissions.query({ name: 'microphone' });
       statusRef.current = status;

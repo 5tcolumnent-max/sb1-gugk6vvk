@@ -84,3 +84,8 @@ self.addEventListener('notificationclick', (event) => {
  * caches or state worth preserving. */
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
+
+/* Compatibility with browsers whose install checks expect a fetch
+ * handler. Do not intercept or cache anything: the browser keeps its
+ * normal network behavior, including media and sign-in requests. */
+self.addEventListener('fetch', () => {});

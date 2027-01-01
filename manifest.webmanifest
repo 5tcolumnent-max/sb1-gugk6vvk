@@ -1,36 +1,46 @@
 {
   "background_color": "#020617",
-  "description": "Rex Autonomous Trinity Welfare AI \u2014 Sovereign 3.0",
+  "description": "Rex Autonomous Trinity Welfare AI — Sovereign 3.0",
   "display": "standalone",
   "icons": [
     {
       "purpose": "any",
       "sizes": "any",
-      "src": "assets/rex-paw.svg",
+      "src": "/sb1-gugk6vvk/assets/rex-paw.svg",
       "type": "image/svg+xml"
     },
     {
       "purpose": "any",
       "sizes": "192x192",
-      "src": "assets/icon-192.png",
+      "src": "/sb1-gugk6vvk/assets/icon-192.png",
       "type": "image/png"
     },
     {
       "purpose": "any",
       "sizes": "512x512",
-      "src": "assets/icon-512.png",
+      "src": "/sb1-gugk6vvk/assets/icon-512.png",
       "type": "image/png"
     },
     {
       "purpose": "maskable",
       "sizes": "512x512",
-      "src": "assets/icon-maskable-512.png",
+      "src": "/sb1-gugk6vvk/assets/icon-maskable-512.png",
       "type": "image/png"
     }
   ],
-  "name": "Rex \u2014 Autonomous Welfare AI",
-  "scope": ".",
+  "name": "Rex — Autonomous Welfare AI",
+  "scope": "/sb1-gugk6vvk/",
   "short_name": "Rex",
-  "start_url": ".",
-  "theme_color": "#020617"
+  "start_url": "/sb1-gugk6vvk/",
+  "theme_color": "#020617",
+  "id": "/sb1-gugk6vvk/",
+  "display_override": [
+    "standalone"
+  ],
+  "prefer_related_applications": false,
+  "lang": "en-US",
+  "categories": [
+    "productivity",
+    "utilities"
+  ]
 }
