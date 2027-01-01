@@ -160,6 +160,88 @@ function Sparkline({
   );
 }
 
+
+// Phase 2 step 23: cloud e-stop flag for rex-body-1 (rex-body function, owner-only writes).
+// The flag can only STOP motion. Clearing it never arms servos; arming stays a
+// manual serial "reset" + "arm" at the bench. The hardware e-stop works without the cloud.
+function BodyEstopCard() {
+  const [estop, setEstop] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [confirmStop, setConfirmStop] = useState(false);
+
+  const load = useCallback(async () => {
+    const { data, error } = await supabase.functions.invoke('rex-body?board_id=rex-body-1', { method: 'GET' });
+    if (error || !data) { setNote('Could not read the cloud e-stop flag.'); return; }
+    setEstop(Boolean((data as { estop?: boolean }).estop));
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const setFlag = async (value: boolean) => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const { data, error } = await supabase.functions.invoke('rex-body', {
+        method: 'POST',
+        body: { board_id: 'rex-body-1', estop: value },
+      });
+      if (error || !data) setNote('Could not change the cloud e-stop flag.');
+      else {
+        setEstop(value);
+        setNote(value
+          ? 'Cloud e-stop SET. The body controller stops and latches within about 5 seconds of its next check.'
+          : 'Cloud e-stop cleared. Servos stay disabled until you type reset, then arm, at the bench.');
+      }
+    } finally {
+      setBusy(false);
+      setConfirmStop(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-red-500/40 bg-slate-950/70 p-3.5 space-y-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <p className="text-xs font-bold text-red-200">Body Controller — Cloud E-Stop (rex-body-1)</p>
+        <span className={`text-[10px] font-semibold rounded-full border px-2 py-0.5 ${estop ? 'text-red-100 bg-red-500/20 border-red-400/50' : 'text-slate-300 bg-slate-700/30 border-slate-600/50'}`}>
+          {estop === null ? 'unknown' : estop ? 'E-STOP SET' : 'clear'}
+        </span>
+      </div>
+      <p className="text-[11px] text-slate-400">
+        Software stop only, over Wi-Fi. It does not replace the hardware e-stop button, which must also cut servo power through a relay or contactor.
+      </p>
+      <div className="flex items-center gap-2 flex-wrap">
+        {!estop && !confirmStop && (
+          <button type="button" disabled={busy} onClick={() => setConfirmStop(true)}
+            className="rounded-lg bg-red-600/80 border border-red-500/50 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40">
+            Set cloud e-stop
+          </button>
+        )}
+        {!estop && confirmStop && (
+          <>
+            <button type="button" disabled={busy} onClick={() => void setFlag(true)}
+              className="rounded-lg bg-red-600 border border-red-400 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-40">
+              Confirm stop
+            </button>
+            <button type="button" onClick={() => setConfirmStop(false)}
+              className="rounded-lg bg-slate-800 border border-slate-700 px-3 py-1.5 text-xs text-slate-300">
+              Cancel
+            </button>
+          </>
+        )}
+        {estop && (
+          <button type="button" disabled={busy} onClick={() => void setFlag(false)}
+            className="rounded-lg bg-slate-800 border border-slate-600 px-3 py-1.5 text-xs font-semibold text-slate-200 disabled:opacity-40">
+            Clear cloud e-stop (does not arm)
+          </button>
+        )}
+        <button type="button" onClick={() => void load()} className="text-[11px] text-slate-400 underline">Refresh</button>
+      </div>
+      {note && <p className="text-[11px] text-amber-200">{note}</p>}
+    </div>
+  );
+}
+
 export default function RexCommandCenter({
   onOpenEyes,
 }: {
@@ -532,6 +614,7 @@ export default function RexCommandCenter({
           );
         })}
       </div>
+      <BodyEstopCard />
     </div>
   );
 }
