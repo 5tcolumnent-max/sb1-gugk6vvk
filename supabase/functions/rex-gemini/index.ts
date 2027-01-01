@@ -151,11 +151,14 @@ function extractUrls(text: string): string[] {
 const REFERS_TO_GIVEN_LINK_RE =
   /\b(?:links?|urls?|websites?|sites?|web\s*page|pages?|web\s*address(?:es)?|address(?:es)?)\b/i;
 const GIVEN_LINK_CONTEXT_RE =
-  /\b(?:sent|send|gave|give|given|shared|dropped|pasted|typed|provided|visited|visit|go(?:ne)?\s+(?:on|to)|open|check|read|look(?:ed)?\s+at|that|this|the)\b/i;
+  /\b(?:sent|send|gave|given|shared|dropped|drop|pasted|typed|provided|visited|visit)\b|\b(?:that|this|the)\s+(?:link|url|website|site|page|address)\b|\b(?:input\s*box|drop\s*bar|bank)\b/i;
 
 function refersToGivenLink(text: string): boolean {
   const t = (text ?? '').trim();
   if (!t || t.length > 300) return false;
+  // "show me that link" / "give me the link" asks Rex to provide a link, not to read one Flip gave.
+  if (/\b(?:show|give|send|provide)\s+(?:me\s+)?(?:that|this|the|a)?\s*(?:link|url)s?\b/i.test(t) &&
+      !/\b(?:i|you)\s+(?:sent|gave|send|give|shared|dropped|pasted)\b/i.test(t)) return false;
   return REFERS_TO_GIVEN_LINK_RE.test(t) && GIVEN_LINK_CONTEXT_RE.test(t);
 }
 
@@ -1598,7 +1601,7 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
     const readLinkedPage = retrievedWeb.includes('Page text from ');
     const linkRules =
       ' Links: when Flip asks for a link, or a web lookup returned sources, write each web address in full, starting with https://, exactly as it appears in the context or the conversation, so it shows as a clickable link in the chat.' +
-      ' Only give web addresses that appear in the context, in the conversation, or that are well-known official home pages you are sure of (such as https://www.google.com/maps). Never invent or guess a web address.' +
+      ' Only give web addresses that appear in the web results or page text for this message, or that are well-known official home pages you are sure of (such as https://www.google.com/maps). Do not reuse links from earlier turns unless Flip asks about them. Never invent or guess a web address.' +
       ' Rex can read pages Flip links: when the context includes "Page text from" a link, that page was read for this message, so summarize what it says and never say Rex cannot open, visit, or read links or websites.';
     const earlierDenial = rexConversation.some((line) => line.startsWith('Rex: ') && WEB_DENIAL_RE.test(line));
     const denialNote = earlierDenial
@@ -2053,6 +2056,18 @@ async function handleRequest(req: Request, claims: string[]): Promise<Response> 
       const mentionsLink = /\b(?:links?|urls?|websites?|site|page)\b/i.test(answer);
       if (webResultLinks.length > 0 && (LINK_CARD_REQUEST_RE.test(message.body ?? '') || (mentionsLink && !findLinks(answer).length))) {
         for (const src of webResultLinks) addCard(clip(src.title, 120), src.url);
+      }
+      // When Flip asked for links and the reply does not contain any of this
+      // lookup's source links, write the sources into the reply itself.
+      const wantsLinks = /\b(?:links?|urls?|websites?|sources?)\b/i.test(message.body ?? '');
+      const sources = webResultLinks.filter((x) => x.url.startsWith('https://') && isPublicHttpUrl(x.url)).slice(0, 3);
+      if (wantsLinks && sources.length && !sources.some((x) => answer.includes(x.url.replace(/\/$/, '')))) {
+        const lines = sources.map((x) => '- ' + (x.title ? clip(x.title, 100) + ': ' : '') + x.url);
+        const trimmed = answer.trim();
+        const over = /\bOver\.\s*$/.test(trimmed);
+        const core = over ? trimmed.replace(/\s*Over\.\s*$/, '') : trimmed;
+        answer = core + '\n\nHere are the links:\n' + lines.join('\n') + (over ? '\nOver.' : '');
+        for (const x of sources) addCard(clip(x.title, 120), x.url);
       }
       for (const c of cards) {
         answer = appendRexCard(answer, { v: 1, type: 'link', label: clip(c.title, 120), url: c.url });
